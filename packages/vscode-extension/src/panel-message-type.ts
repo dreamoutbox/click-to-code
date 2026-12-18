@@ -10,4 +10,8 @@ export enum PanelMessageType {
   StopServer = "stopServer",
   RegenerateToken = "regenerateToken",
   CopyToken = "copyToken",
+  AddRoot = "addRoot",
+  RemoveRoot = "removeRoot",
+  UpdateRoot = "updateRoot",
+  ToggleRoot = "toggleRoot",
 }

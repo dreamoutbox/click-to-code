@@ -1,10 +1,18 @@
-import type { RevealMessage } from "@click-to-code/protocol";
+import { randomUUID } from "node:crypto";
+import { basename, isAbsolute, relative } from "node:path";
+import { ErrorCode, type RevealMessage } from "@click-to-code/protocol";
 import * as vscode from "vscode";
 import { CodeHighlighter } from "./code-highlighter.js";
 import { ControlPanelViewProvider } from "./control-panel-view.js";
 import { generateAuthToken, validateServerConfig } from "./network-config.js";
-import { resolveWorkspaceFile } from "./path-resolver.js";
+import {
+  buildEffectiveRoots,
+  normalizeProjectRoots,
+  type ProjectRoot,
+} from "./project-root.js";
 import { RevealServer, type RevealHandlerResult } from "./reveal-server.js";
+import { routeRevealRequest } from "./root-router.js";
+import { RouteOutcome } from "./route-outcome.js";
 import { ServerStatusBar } from "./status-bar.js";
 
 const CONFIG_SECTION = "clickToCode";
@@ -19,13 +27,14 @@ interface ExtensionSettings {
   host: string;
   port: number;
   token: string;
+  roots: ProjectRoot[];
   highlightDurationMs: number;
 }
 
 /**
  * Reads current Click to Code settings from VS Code configuration.
  *
- * @returns Normalized host, port, token, and highlight duration values.
+ * @returns Normalized host, port, token, project roots, and highlight duration.
  */
 function readSettings(): ExtensionSettings {
   const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
@@ -33,11 +42,27 @@ function readSettings(): ExtensionSettings {
     host: config.get<string>("host", DEFAULT_HOST),
     port: config.get<number>("port", DEFAULT_PORT),
     token: config.get<string>("token", ""),
+    roots: normalizeProjectRoots(config.get<unknown>("roots", [])),
     highlightDurationMs: config.get<number>(
       "highlightDurationMs",
       DEFAULT_HIGHLIGHT_DURATION_MS,
     ),
   };
+}
+
+/**
+ * Persists the configured project roots array to workspace settings when a
+ * workspace is open, or global settings otherwise.
+ *
+ * @param roots - Updated ProjectRoot list.
+ */
+async function saveRoots(roots: ProjectRoot[]): Promise<void> {
+  const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
+  const hasWorkspace = (vscode.workspace.workspaceFolders?.length ?? 0) > 0;
+  const target = hasWorkspace
+    ? vscode.ConfigurationTarget.Workspace
+    : vscode.ConfigurationTarget.Global;
+  await config.update("roots", roots, target);
 }
 
 /**
@@ -62,14 +87,37 @@ async function ensureAuthToken(): Promise<string> {
  *
  * @returns Array of filesystem paths.
  */
-function getWorkspaceRoots(): string[] {
+function getWorkspaceFolders(): string[] {
   const folders = vscode.workspace.workspaceFolders ?? [];
   return folders.map((folder) => folder.uri.fsPath);
 }
 
 /**
- * Activates the Click to Code VS Code extension, starting the local WebSocket
- * server and registering the activity bar control panel and status bar item.
+ * Formats a newly chosen directory as a workspace-relative `./...` path when it
+ * sits inside the primary workspace folder, keeping settings portable.
+ *
+ * @param selectedPath - Absolute directory chosen by the user.
+ * @param workspaceBase - Primary workspace folder path, if any.
+ * @returns Portable relative path or absolute path.
+ */
+function toStoredRootPath(selectedPath: string, workspaceBase: string | undefined): string {
+  if (!workspaceBase) {
+    return selectedPath;
+  }
+  const rel = relative(workspaceBase, selectedPath);
+  if (rel === "") {
+    return ".";
+  }
+  if (!rel.startsWith("..") && !isAbsolute(rel)) {
+    const posixRel = rel.replace(/\\/g, "/");
+    return `./${posixRel}`;
+  }
+  return selectedPath;
+}
+
+/**
+ * Activates the Click to Code VS Code extension, starting the WebSocket server
+ * and registering the activity bar panel, status bar, and multi-root router.
  *
  * @param context - VS Code extension lifecycle context.
  */
@@ -89,18 +137,45 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     },
     onReveal: async (message: RevealMessage): Promise<RevealHandlerResult> => {
-      const resolution = resolveWorkspaceFile(message.file, getWorkspaceRoots());
-      if (!resolution.ok) {
-        return resolution;
+      const settings = readSettings();
+      const effectiveRoots = buildEffectiveRoots(settings.roots, getWorkspaceFolders());
+      const route = routeRevealRequest(message.file, message.origin, effectiveRoots);
+
+      if (route.outcome === RouteOutcome.Error) {
+        return { ok: false, code: route.code, message: route.message };
       }
 
-      const settings = readSettings();
+      let targetFilePath: string;
+      if (route.outcome === RouteOutcome.Resolved) {
+        targetFilePath = route.filePath;
+      } else {
+        const picked = await vscode.window.showQuickPick(
+          route.candidates.map((candidate) => ({
+            label: candidate.root.name,
+            description: candidate.root.path,
+            detail: candidate.filePath,
+            filePath: candidate.filePath,
+          })),
+          {
+            placeHolder: `Multiple project roots contain "${message.file}". Choose one to open:`,
+          },
+        );
+        if (!picked) {
+          return {
+            ok: false,
+            code: ErrorCode.AmbiguousRoot,
+            message: `Ambiguous file across ${route.candidates.length} roots; selection cancelled`,
+          };
+        }
+        targetFilePath = picked.filePath;
+      }
+
       await highlighter.revealAndHighlight(
-        resolution.filePath,
+        targetFilePath,
         message,
         settings.highlightDurationMs,
       );
-      return { ok: true, file: resolution.filePath };
+      return { ok: true, file: targetFilePath };
     },
   });
 
@@ -131,6 +206,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         host: settings.host,
         port: settings.port,
         token: settings.token,
+        roots: settings.roots,
         snapshot: server.getSnapshot(),
       };
     },
@@ -164,6 +240,61 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await startFromConfig();
       return nextToken;
     },
+    onAddRoot: async () => {
+      const folders = getWorkspaceFolders();
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        defaultUri: folders[0] ? vscode.Uri.file(folders[0]) : undefined,
+        openLabel: "Add Project Root",
+      });
+      if (!picked || picked.length === 0) {
+        return;
+      }
+
+      const selectedFsPath = picked[0].fsPath;
+      const storedPath = toStoredRootPath(selectedFsPath, folders[0]);
+      const originInput = await vscode.window.showInputBox({
+        prompt: "Optional origin pattern for this root (e.g. localhost:3000)",
+        placeHolder: "Leave empty to match by path",
+      });
+
+      const current = readSettings().roots;
+      const nextRoot: ProjectRoot = {
+        id: randomUUID(),
+        name: basename(selectedFsPath) || storedPath,
+        path: storedPath,
+        originPattern: originInput?.trim() ? originInput.trim() : undefined,
+        enabled: true,
+      };
+      await saveRoots([...current, nextRoot]);
+    },
+    onRemoveRoot: async (id: string) => {
+      const current = readSettings().roots;
+      await saveRoots(current.filter((root) => root.id !== id));
+    },
+    onUpdateRoot: async (id: string, name: string, originPattern: string) => {
+      const current = readSettings().roots;
+      const updated = current.map((root) => {
+        if (root.id !== id) {
+          return root;
+        }
+        const trimmedName = name.trim();
+        const trimmedOrigin = originPattern.trim();
+        return {
+          ...root,
+          name: trimmedName.length > 0 ? trimmedName : root.name,
+          originPattern: trimmedOrigin.length > 0 ? trimmedOrigin : undefined,
+        };
+      });
+      await saveRoots(updated);
+    },
+    onToggleRoot: async (id: string, enabled: boolean) => {
+      const current = readSettings().roots;
+      const updated = current.map((root) => (root.id === id ? { ...root, enabled } : root));
+      await saveRoots(updated);
+    },
   });
   stateListeners.push(() => panelProvider.postState());
 
@@ -177,6 +308,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
   const configChangeDisposable = vscode.workspace.onDidChangeConfiguration((event) => {
+    if (event.affectsConfiguration(`${CONFIG_SECTION}.roots`)) {
+      panelProvider.postState();
+    }
     if (suppressConfigRestart) {
       return;
     }

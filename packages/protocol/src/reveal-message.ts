@@ -10,4 +10,5 @@ export interface RevealMessage {
   column?: number;
   endLine?: number;
   endColumn?: number;
+  origin?: string;
 }

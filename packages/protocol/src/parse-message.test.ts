@@ -12,6 +12,7 @@ describe("parseMessage", () => {
       column: 3,
       endLine: 18,
       endColumn: 12,
+      origin: "http://localhost:3000",
     });
 
     expect(parseMessage(raw)).toEqual({
@@ -23,6 +24,7 @@ describe("parseMessage", () => {
         column: 3,
         endLine: 18,
         endColumn: 12,
+        origin: "http://localhost:3000",
       },
     });
   });
@@ -107,6 +109,12 @@ describe("parseMessage", () => {
     ).toBe(false);
     expect(
       parseMessage({ type: MessageType.Reveal, file: "a.ts", line: 10, endLine: 5 }).ok,
+    ).toBe(false);
+    expect(
+      parseMessage({ type: MessageType.Reveal, file: "a.ts", line: 10, origin: "   " }).ok,
+    ).toBe(false);
+    expect(
+      parseMessage({ type: MessageType.Reveal, file: "a.ts", line: 10, origin: 42 }).ok,
     ).toBe(false);
   });
 

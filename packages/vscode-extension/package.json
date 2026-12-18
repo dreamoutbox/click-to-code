@@ -67,6 +67,38 @@
           "minimum": 200,
           "maximum": 30000,
           "description": "Duration in milliseconds to display the temporary line highlight."
+        },
+        "clickToCode.roots": {
+          "type": "array",
+          "default": [],
+          "description": "Configured project roots and optional origin patterns for routing clicks across multiple frontends.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "path"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string",
+                "description": "Path relative to the workspace root (e.g. ./frontend) or an absolute directory path."
+              },
+              "originPattern": {
+                "type": "string",
+                "description": "Optional browser origin pattern (e.g. localhost:3000 or http://localhost:3000)."
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              }
+            }
+          }
         }
       }
     }

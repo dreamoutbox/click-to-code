@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { isLoopbackHost, validateServerConfig } from "./network-config.js";
 import { PanelMessageType } from "./panel-message-type.js";
+import type { ProjectRoot } from "./project-root.js";
 import type { ServerSnapshot } from "./reveal-server.js";
 
 /**
@@ -11,6 +12,7 @@ export interface ControlPanelState {
   host: string;
   port: number;
   token: string;
+  roots: ProjectRoot[];
   snapshot: ServerSnapshot;
   validationError?: string;
 }
@@ -24,6 +26,10 @@ export interface ControlPanelHandlers {
   onStartServer: () => Promise<void>;
   onStopServer: () => Promise<void>;
   onRegenerateToken: () => Promise<string>;
+  onAddRoot: () => Promise<void>;
+  onRemoveRoot: (id: string) => Promise<void>;
+  onUpdateRoot: (id: string, name: string, originPattern: string) => Promise<void>;
+  onToggleRoot: (id: string, enabled: boolean) => Promise<void>;
 }
 
 interface IncomingPanelMessage {
@@ -31,6 +37,10 @@ interface IncomingPanelMessage {
   host?: string;
   port?: number;
   token?: string;
+  id?: string;
+  name?: string;
+  originPattern?: string;
+  enabled?: boolean;
 }
 
 /**
@@ -73,7 +83,8 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Pushes the latest server configuration and runtime status to the webview.
+   * Pushes the latest server configuration, project roots, and runtime status
+   * to the webview.
    */
   public postState(): void {
     if (!this.view) {
@@ -131,6 +142,32 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
         void vscode.window.showInformationMessage("Click to Code token copied to clipboard.");
         break;
       }
+      case PanelMessageType.AddRoot:
+        await this.handlers.onAddRoot();
+        this.postState();
+        break;
+      case PanelMessageType.RemoveRoot:
+        if (typeof message.id === "string") {
+          await this.handlers.onRemoveRoot(message.id);
+          this.postState();
+        }
+        break;
+      case PanelMessageType.UpdateRoot:
+        if (typeof message.id === "string") {
+          await this.handlers.onUpdateRoot(
+            message.id,
+            String(message.name ?? ""),
+            String(message.originPattern ?? ""),
+          );
+          this.postState();
+        }
+        break;
+      case PanelMessageType.ToggleRoot:
+        if (typeof message.id === "string") {
+          await this.handlers.onToggleRoot(message.id, Boolean(message.enabled));
+          this.postState();
+        }
+        break;
       default:
         break;
     }
@@ -156,14 +193,25 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       margin: 0;
     }
     .section {
-      margin-bottom: 16px;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+    }
+    .section:last-child {
+      border-bottom: none;
+    }
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
     }
     .section-title {
       font-size: 11px;
       text-transform: uppercase;
       letter-spacing: 0.06em;
       color: var(--vscode-descriptionForeground);
-      margin: 0 0 8px 0;
+      margin: 0;
     }
     .status-row {
       display: flex;
@@ -211,7 +259,7 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       width: 100%;
       box-sizing: border-box;
       padding: 5px 7px;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
       background: var(--vscode-input-background);
       color: var(--vscode-input-foreground);
       border: 1px solid var(--vscode-input-border, transparent);
@@ -224,7 +272,7 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
     }
     button {
       flex: 1;
-      padding: 6px 10px;
+      padding: 5px 8px;
       border: none;
       border-radius: 2px;
       cursor: pointer;
@@ -241,16 +289,57 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
     button.secondary:hover {
       background: var(--vscode-button-secondaryHoverBackground);
     }
+    button.compact {
+      flex: 0 0 auto;
+      padding: 3px 8px;
+      font-size: 11px;
+    }
     .hint {
       font-size: 11px;
       color: var(--vscode-descriptionForeground);
-      margin: -6px 0 10px 0;
+      margin: -4px 0 8px 0;
+      line-height: 1.35;
+    }
+    .root-card {
+      padding: 8px;
+      border-radius: 4px;
+      background: var(--vscode-editorWidget-background);
+      border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.25));
+      margin-bottom: 8px;
+    }
+    .root-card.disabled {
+      opacity: 0.6;
+    }
+    .root-top {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .root-top input[type="text"] {
+      margin-bottom: 0;
+    }
+    .root-path {
+      font-family: var(--vscode-editor-font-family);
+      font-size: 11px;
+      color: var(--vscode-descriptionForeground);
+      word-break: break-all;
+      margin-bottom: 6px;
+    }
+    .empty-roots {
+      font-size: 12px;
+      color: var(--vscode-descriptionForeground);
+      padding: 8px;
+      border: 1px dashed var(--vscode-widget-border, rgba(128, 128, 128, 0.35));
+      border-radius: 4px;
     }
   </style>
 </head>
 <body>
   <div class="section">
-    <h3 class="section-title">WebSocket Server</h3>
+    <div class="section-header">
+      <h3 class="section-title">WebSocket Server</h3>
+    </div>
     <div class="status-row">
       <span id="statusBadge" class="badge badge-stopped">Stopped</span>
       <span id="statusDetail"></span>
@@ -285,6 +374,17 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
     </div>
   </div>
 
+  <div class="section">
+    <div class="section-header">
+      <h3 class="section-title">Project Roots</h3>
+      <button id="addRootBtn" class="compact" type="button">+ Add Folder</button>
+    </div>
+    <div class="hint">
+      Map multiple frontends (e.g. ./frontend, ./admin-dashboard) using optional origin patterns like localhost:3000. When empty, open workspace folders are used.
+    </div>
+    <div id="rootsList"></div>
+  </div>
+
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     const MSG = ${msgTypes};
@@ -296,6 +396,7 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
     const hostInput = document.getElementById("hostInput");
     const portInput = document.getElementById("portInput");
     const tokenInput = document.getElementById("tokenInput");
+    const rootsList = document.getElementById("rootsList");
 
     function isLoopback(host) {
       const value = (host || "").trim().toLowerCase();
@@ -334,6 +435,94 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       vscode.postMessage({ type: MSG.CopyToken });
     });
 
+    document.getElementById("addRootBtn").addEventListener("click", () => {
+      vscode.postMessage({ type: MSG.AddRoot });
+    });
+
+    function renderRoots(roots) {
+      rootsList.innerHTML = "";
+      if (!roots || roots.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-roots";
+        empty.textContent = "No custom project roots. Using open workspace folder(s).";
+        rootsList.appendChild(empty);
+        return;
+      }
+
+      for (const root of roots) {
+        const card = document.createElement("div");
+        card.className = root.enabled ? "root-card" : "root-card disabled";
+
+        const top = document.createElement("div");
+        top.className = "root-top";
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = Boolean(root.enabled);
+        checkbox.title = "Enable or disable this project root";
+        checkbox.addEventListener("change", () => {
+          vscode.postMessage({
+            type: MSG.ToggleRoot,
+            id: root.id,
+            enabled: checkbox.checked,
+          });
+        });
+
+        const nameInput = document.createElement("input");
+        nameInput.type = "text";
+        nameInput.value = root.name;
+        nameInput.placeholder = "Root name";
+
+        top.appendChild(checkbox);
+        top.appendChild(nameInput);
+
+        const pathLine = document.createElement("div");
+        pathLine.className = "root-path";
+        pathLine.textContent = root.path;
+
+        const originInput = document.createElement("input");
+        originInput.type = "text";
+        originInput.value = root.originPattern || "";
+        originInput.placeholder = "Origin pattern (e.g. localhost:3000)";
+
+        const actions = document.createElement("div");
+        actions.className = "row";
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "secondary";
+        saveBtn.textContent = "Save";
+        saveBtn.addEventListener("click", () => {
+          vscode.postMessage({
+            type: MSG.UpdateRoot,
+            id: root.id,
+            name: nameInput.value,
+            originPattern: originInput.value,
+          });
+        });
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "secondary";
+        removeBtn.textContent = "Remove";
+        removeBtn.addEventListener("click", () => {
+          vscode.postMessage({
+            type: MSG.RemoveRoot,
+            id: root.id,
+          });
+        });
+
+        actions.appendChild(saveBtn);
+        actions.appendChild(removeBtn);
+
+        card.appendChild(top);
+        card.appendChild(pathLine);
+        card.appendChild(originInput);
+        card.appendChild(actions);
+        rootsList.appendChild(card);
+      }
+    }
+
     window.addEventListener("message", (event) => {
       const payload = event.data;
       if (!payload || payload.type !== MSG.StateUpdate) {
@@ -363,6 +552,10 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       const errText = state.validationError || snap.errorMessage || "";
       errorBanner.textContent = errText;
       errorBanner.classList.toggle("visible", errText.length > 0);
+
+      if (!rootsList.contains(document.activeElement)) {
+        renderRoots(state.roots);
+      }
     });
 
     vscode.postMessage({ type: MSG.Ready });

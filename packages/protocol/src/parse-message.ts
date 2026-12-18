@@ -75,6 +75,13 @@ function parseRevealMessage(record: Record<string, unknown>): ParseMessageResult
     return { ok: false, error: 'Field "endLine" cannot be less than "line"' };
   }
 
+  if (
+    record.origin !== undefined &&
+    (typeof record.origin !== "string" || record.origin.trim().length === 0)
+  ) {
+    return { ok: false, error: 'Field "origin" must be a non-empty string when present' };
+  }
+
   const message: RevealMessage = {
     type: MessageType.Reveal,
     file: record.file.trim(),
@@ -89,6 +96,9 @@ function parseRevealMessage(record: Record<string, unknown>): ParseMessageResult
   }
   if (record.endColumn !== undefined) {
     message.endColumn = record.endColumn as number;
+  }
+  if (typeof record.origin === "string") {
+    message.origin = record.origin.trim();
   }
 
   return { ok: true, message };

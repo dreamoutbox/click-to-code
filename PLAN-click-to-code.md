@@ -59,7 +59,7 @@ Page (dev build) --data-attr / framework debug info--> Chrome content script
   - [x] Validate input (IP/port format) with unit tests
 - Done when: changing host to `0.0.0.0` in the panel restarts the server on that address; connections without the token are rejected.
 
-### Phase 5: Multiple project roots and routing [STATUS: TODO]
+### Phase 5: Multiple project roots and routing [STATUS: DONE]
 - Goal: Several frontends (`./frontend`, `./admin-dashboard`) each get their clicks routed to the right directory.
 - Good idea? Yes, but a root list alone is ambiguous: both apps may have `src/App.tsx`. Routing rules, in order:
   1. Chrome sends the page origin (e.g. `localhost:3000`). Each root entry has an optional **origin pattern**; a match picks that root (most reliable).
@@ -67,11 +67,11 @@ Page (dev build) --data-attr / framework debug info--> Chrome content script
   3. Relative path: try each root; if exactly one contains the file, use it.
   4. Still ambiguous -> VS Code quick-pick (or open the first and notify).
 - Tasks:
-  - [ ] Add `origin` to the protocol message (Phase 2 type update + tests)
-  - [ ] Root entry model: `{ name, path (relative to workspace or absolute), originPattern? }`; stored in settings (`clickToCode.roots`)
-  - [ ] Panel section: list roots, add (folder picker), remove, edit name/origin pattern, enable toggle
-  - [ ] Router module implementing the rules above; refuse paths that escape all roots
-  - [ ] Unit tests: two roots with same relative file, origin match, absolute path, ambiguity, traversal (`../`) rejection
+  - [x] Add `origin` to the protocol message (Phase 2 type update + tests)
+  - [x] Root entry model: `{ name, path (relative to workspace or absolute), originPattern? }`; stored in settings (`clickToCode.roots`)
+  - [x] Panel section: list roots, add (folder picker), remove, edit name/origin pattern, enable toggle
+  - [x] Router module implementing the rules above; refuse paths that escape all roots
+  - [x] Unit tests: two roots with same relative file, origin match, absolute path, ambiguity, traversal (`../`) rejection
 - Done when: with two roots and two origins configured, a reveal message from each origin opens the file in its own root.
 
 ### Phase 6: Chrome extension - picker and transport [STATUS: TODO]
