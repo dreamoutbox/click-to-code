@@ -46,7 +46,12 @@ To package installable artifacts (`release/click-to-code-vscode.vsix` and `relea
 
 ### 1. VS Code Extension
 
-- **From packaged VSIX:**
+- **Quick build & install (recommended):**
+  ```bash
+  ./scripts/install-vscode.sh
+  ```
+  Packages `release/click-to-code-vscode.vsix` and installs it via the active VS Code / Antigravity / Cursor CLI (`VSCODE_BIN=code ./scripts/install-vscode.sh` to target a specific editor; `--skip-package` to reuse an existing VSIX). Reload the editor window afterward if updating.
+- **From packaged VSIX manually:**
   ```bash
   code --install-extension release/click-to-code-vscode.vsix
   ```
