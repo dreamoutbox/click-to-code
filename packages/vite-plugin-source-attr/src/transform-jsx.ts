@@ -33,8 +33,9 @@ function hasJsxAttribute(attributes: ts.JsxAttributes, attributeName: string): b
 }
 
 /**
- * Injects `data-source="<relativePath>:<line>:<col>"` onto intrinsic JSX
- * elements in a `.tsx` or `.jsx` source string.
+ * Injects `data-source="<relativePath>:<startLine>:<startCol>-<endLine>:<endCol>"`
+ * onto intrinsic JSX elements in a `.tsx` or `.jsx` source string so clicking
+ * an element highlights its full opening-to-closing block in VS Code.
  *
  * @param code - Original JSX/TSX source code.
  * @param displayPath - Relative path recorded inside the attribute value.
@@ -57,12 +58,18 @@ export function transformJsxSource(
   const visit = (node: ts.Node): void => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       if (isIntrinsicTag(node.tagName) && !hasJsxAttribute(node.attributes, attributeName)) {
-        const startPos = node.getStart(sourceFile);
-        const { line, character } = sourceFile.getLineAndCharacterOfPosition(startPos);
+        // Use the enclosing JsxElement so opening-to-closing multiline blocks are highlighted in full.
+        const spanNode =
+          ts.isJsxOpeningElement(node) && ts.isJsxElement(node.parent) ? node.parent : node;
+        const startPos = spanNode.getStart(sourceFile);
+        const endPos = spanNode.getEnd();
+        const start = sourceFile.getLineAndCharacterOfPosition(startPos);
+        const end = sourceFile.getLineAndCharacterOfPosition(endPos);
         const insertOffset = node.tagName.getEnd();
+
         insertions.push({
           offset: insertOffset,
-          text: ` ${attributeName}="${displayPath}:${line + 1}:${character + 1}"`,
+          text: ` ${attributeName}="${displayPath}:${start.line + 1}:${start.character + 1}-${end.line + 1}:${end.character + 1}"`,
         });
       }
     }

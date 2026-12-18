@@ -18,6 +18,23 @@ const SKIPPED_HTML_TAGS = new Set([
   "suspense",
 ]);
 
+const VOID_HTML_TAGS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
+
 /**
  * Finds the end index of an HTML/Vue opening tag, skipping quoted attribute
  * values that may contain `>` characters.
@@ -46,8 +63,72 @@ function findTagEnd(source: string, startOffset: number): number {
 }
 
 /**
- * Scans an HTML or Vue template slice and injects `data-source` onto lowercase
- * HTML elements using line/column positions in the full original file.
+ * Finds the exclusive end offset of the matching closing tag (`</tagName>`)
+ * starting after an opening tag, handling nested elements with the same tag name.
+ *
+ * @param fullSource - Full template or HTML file content.
+ * @param tagName - Lowercase tag name to balance.
+ * @param searchStart - Offset immediately after the opening tag's `>`.
+ * @param sliceEnd - Exclusive end offset of the template block.
+ * @returns Exclusive end offset right after the matching `</tagName>`, or `searchStart` if unclosed.
+ */
+function findMatchingCloseEnd(
+  fullSource: string,
+  tagName: string,
+  searchStart: number,
+  sliceEnd: number,
+): number {
+  let depth = 1;
+  let cursor = searchStart;
+
+  while (cursor < sliceEnd && depth > 0) {
+    const lt = fullSource.indexOf("<", cursor);
+    if (lt < 0 || lt >= sliceEnd) {
+      break;
+    }
+
+    if (fullSource.startsWith("<!--", lt)) {
+      const commentEnd = fullSource.indexOf("-->", lt + 4);
+      cursor = commentEnd >= 0 ? commentEnd + 3 : sliceEnd;
+      continue;
+    }
+
+    const closeMatch = /^<\/([a-z][a-z0-9-]*)\s*>/i.exec(fullSource.slice(lt, sliceEnd));
+    if (closeMatch) {
+      const closeEnd = lt + closeMatch[0].length;
+      if (closeMatch[1].toLowerCase() === tagName) {
+        depth -= 1;
+        if (depth === 0) {
+          return closeEnd;
+        }
+      }
+      cursor = closeEnd;
+      continue;
+    }
+
+    const openMatch = /^<([a-z][a-z0-9-]*)(?=[\s/>])/i.exec(fullSource.slice(lt, sliceEnd));
+    if (openMatch) {
+      const openEnd = findTagEnd(fullSource, lt);
+      if (openEnd < 0 || openEnd >= sliceEnd) {
+        break;
+      }
+      const isSelfClosing = fullSource[openEnd - 1] === "/";
+      if (!isSelfClosing && openMatch[1].toLowerCase() === tagName) {
+        depth += 1;
+      }
+      cursor = openEnd + 1;
+      continue;
+    }
+
+    cursor = lt + 1;
+  }
+
+  return searchStart;
+}
+
+/**
+ * Scans an HTML or Vue template slice and injects `data-source` ranges onto
+ * lowercase HTML elements using line/column positions in the full original file.
  *
  * @param fullSource - Entire `.html` or `.vue` file content.
  * @param sliceStart - Start offset within `fullSource` to scan.
@@ -81,7 +162,7 @@ function collectTemplateInsertions(
     }
 
     const nextChar = fullSource[ltIndex + 1];
-    // Skip closing tags, declarations, and non-lowercase custom components.
+    // Skip closing tags, declarations, and processing instructions.
     if (!nextChar || nextChar === "/" || nextChar === "!" || nextChar === "?") {
       index = ltIndex + 1;
       continue;
@@ -115,10 +196,16 @@ function collectTemplateInsertions(
       !SKIPPED_HTML_TAGS.has(lowerTag) &&
       !attrCheck.test(tagChunk)
     ) {
-      const { line, column } = offsetToLineColumn(fullSource, ltIndex);
+      const isSelfClosing = fullSource[tagEnd - 1] === "/" || VOID_HTML_TAGS.has(lowerTag);
+      const elementEndOffset = isSelfClosing
+        ? tagEnd + 1
+        : findMatchingCloseEnd(fullSource, lowerTag, tagEnd + 1, sliceEnd);
+      const start = offsetToLineColumn(fullSource, ltIndex);
+      const end = offsetToLineColumn(fullSource, elementEndOffset);
+
       insertions.push({
         offset: ltIndex + 1 + rawTagName.length,
-        text: ` ${attributeName}="${displayPath}:${line}:${column}"`,
+        text: ` ${attributeName}="${displayPath}:${start.line}:${start.column}-${end.line}:${end.column}"`,
       });
     }
 

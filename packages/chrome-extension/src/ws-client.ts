@@ -68,6 +68,10 @@ export class VsCodeWsClient {
     resolve: (result: SendRevealResult) => void;
     timer: ReturnType<typeof setTimeout>;
   }> = [];
+  private connectWaiters: Array<{
+    resolve: (connected: boolean) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }> = [];
 
   private readonly createSocket: WebSocketFactory;
   private readonly onStateChange?: (snapshot: WsClientSnapshot) => void;
@@ -118,6 +122,7 @@ export class VsCodeWsClient {
     this.shouldReconnect = false;
     this.clearReconnectTimer();
     this.failPending(ErrorCode.InternalError, "Disconnected from VS Code server");
+    this.resolveConnectWaiters(false);
 
     if (this.socket !== null) {
       const active = this.socket;
@@ -130,6 +135,36 @@ export class VsCodeWsClient {
     }
 
     this.updateState(ConnectionState.Disconnected);
+  }
+
+  /**
+   * Waits up to `timeoutMs` for the WebSocket to reach the Connected state,
+   * initiating a reconnect immediately if no socket is currently open.
+   *
+   * @param timeoutMs - Maximum time to wait in milliseconds.
+   * @returns Promise resolving to true when connected, false on error or timeout.
+   */
+  public waitUntilConnected(timeoutMs: number): Promise<boolean> {
+    if (this.socket && this.socket.readyState === WS_OPEN) {
+      return Promise.resolve(true);
+    }
+
+    if (this.socket === null && this.url.length > 0) {
+      this.shouldReconnect = true;
+      this.openSocket();
+    }
+
+    if (this.socket === null) {
+      return Promise.resolve(false);
+    }
+
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => {
+        this.connectWaiters = this.connectWaiters.filter((entry) => entry.resolve !== resolve);
+        resolve(false);
+      }, timeoutMs);
+      this.connectWaiters.push({ resolve, timer });
+    });
   }
 
   /**
@@ -202,6 +237,7 @@ export class VsCodeWsClient {
       this.lastError = undefined;
       this.reconnectDelayMs = this.initialReconnectDelayMs;
       this.updateState(ConnectionState.Connected);
+      this.resolveConnectWaiters(true);
     });
 
     socket.addEventListener("message", (event) => {
@@ -217,6 +253,7 @@ export class VsCodeWsClient {
       }
       this.lastError = "Unable to connect to VS Code server (check address and token)";
       this.updateState(ConnectionState.Error);
+      this.resolveConnectWaiters(false);
     });
 
     socket.addEventListener("close", () => {
@@ -225,6 +262,7 @@ export class VsCodeWsClient {
       }
       this.socket = null;
       this.failPending(ErrorCode.InternalError, "Connection to VS Code closed");
+      this.resolveConnectWaiters(false);
       if (this.state !== ConnectionState.Error) {
         this.updateState(ConnectionState.Disconnected);
       }
@@ -290,6 +328,16 @@ export class VsCodeWsClient {
       if (pending) {
         clearTimeout(pending.timer);
         pending.resolve({ ok: false, code, message });
+      }
+    }
+  }
+
+  private resolveConnectWaiters(connected: boolean): void {
+    while (this.connectWaiters.length > 0) {
+      const waiter = this.connectWaiters.shift();
+      if (waiter) {
+        clearTimeout(waiter.timer);
+        waiter.resolve(connected);
       }
     }
   }

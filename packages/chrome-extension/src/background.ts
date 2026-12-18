@@ -12,6 +12,7 @@ import { VsCodeWsClient, type WsClientSnapshot } from "./ws-client.js";
 const STORAGE_KEY = "clickToCodeSettings";
 const KEEPALIVE_ALARM = "clickToCodeKeepAlive";
 const TOGGLE_PICKER_COMMAND = "toggle-picker";
+const CONNECT_WAIT_TIMEOUT_MS = 1500;
 
 let currentSettings: ChromeExtensionSettings = { ...DEFAULT_SETTINGS };
 
@@ -91,8 +92,32 @@ async function ensureConnected(): Promise<void> {
   }
 }
 
-async function togglePickerInActiveTab(): Promise<{ ok: boolean; active?: boolean; error?: string }> {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+async function ensureConnectedAndWait(): Promise<boolean> {
+  await ensureConnected();
+  return wsClient.waitUntilConnected(CONNECT_WAIT_TIMEOUT_MS);
+}
+
+async function notifyTabError(tabId: number, error: string): Promise<void> {
+  try {
+    await chrome.tabs.sendMessage(tabId, {
+      type: ExtensionMessageType.ShowToast,
+      message: error,
+      isError: true,
+    });
+  } catch {
+    // Content script is not present on this tab; ignore.
+  }
+}
+
+async function togglePickerInActiveTab(
+  senderTab?: chrome.tabs.Tab,
+  showErrorInTab = false,
+): Promise<{ ok: boolean; active?: boolean; error?: string }> {
+  const tab =
+    senderTab && senderTab.id !== undefined
+      ? senderTab
+      : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+
   if (!tab || tab.id === undefined || !tab.url) {
     return { ok: false, error: "No active web tab found" };
   }
@@ -110,19 +135,20 @@ async function togglePickerInActiveTab(): Promise<{ ok: boolean; active?: boolea
 
   const settings = await loadSettings();
   if (!isHostAllowed(parsedUrl.hostname, settings.enabledHosts)) {
-    return {
-      ok: false,
-      error: `Host "${parsedUrl.hostname}" is not in enabled hosts. Add it below and save.`,
-    };
+    const error = `Host "${parsedUrl.hostname}" is not in enabled hosts. Add it in the extension popup.`;
+    if (showErrorInTab) {
+      await notifyTabError(tab.id, error);
+    }
+    return { ok: false, error };
   }
 
-  const snapshot = wsClient.getSnapshot();
-  if (snapshot.state !== ConnectionState.Connected) {
-    wsClient.keepAlive();
-    return {
-      ok: false,
-      error: `Not connected to VS Code (${settings.host}:${settings.port}). Check VS Code panel & token.`,
-    };
+  const connected = await ensureConnectedAndWait();
+  if (!connected) {
+    const error = `Not connected to VS Code (${settings.host}:${settings.port}). Check VS Code panel & token.`;
+    if (showErrorInTab) {
+      await notifyTabError(tab.id, error);
+    }
+    return { ok: false, error };
   }
 
   try {
@@ -156,11 +182,11 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.commands.onCommand.addListener((command) => {
   if (command === TOGGLE_PICKER_COMMAND) {
-    void togglePickerInActiveTab();
+    void togglePickerInActiveTab(undefined, true);
   }
 });
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== "object") {
     return false;
   }
@@ -201,7 +227,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return true;
     }
     case ExtensionMessageType.TogglePicker: {
-      void togglePickerInActiveTab().then((result) => {
+      void togglePickerInActiveTab(sender.tab, false).then((result) => {
         sendResponse(result);
       });
       return true;
@@ -218,16 +244,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return false;
       }
 
-      void wsClient
-        .sendReveal({
-          type: MessageType.Reveal,
-          file: location.file,
-          line: location.line,
-          column: location.column,
-          endLine: location.endLine,
-          endColumn: location.endColumn,
-          origin,
-        })
+      void ensureConnectedAndWait()
+        .then(() =>
+          wsClient.sendReveal({
+            type: MessageType.Reveal,
+            file: location.file,
+            line: location.line,
+            column: location.column,
+            endLine: location.endLine,
+            endColumn: location.endColumn,
+            origin,
+          }),
+        )
         .then((result) => {
           sendResponse(result);
         });

@@ -131,4 +131,14 @@ describe("VsCodeWsClient", () => {
     client.disconnect();
     vi.useRealTimers();
   });
+
+  it("waits until an in-flight connection opens", async () => {
+    const socket = new FakeSocket();
+    const client = new VsCodeWsClient({ createSocket: () => socket });
+    client.connect("ws://127.0.0.1:9123");
+
+    const waitPromise = client.waitUntilConnected(1000);
+    socket.triggerOpen();
+    expect(await waitPromise).toBe(true);
+  });
 });

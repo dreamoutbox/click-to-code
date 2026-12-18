@@ -10,4 +10,5 @@ export enum ExtensionMessageType {
   SetPickerActive = "setPickerActive",
   ElementPicked = "elementPicked",
   StateChanged = "stateChanged",
+  ShowToast = "showToast",
 }

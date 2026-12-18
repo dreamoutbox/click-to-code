@@ -40,7 +40,29 @@ describe("parseSourceLocation", () => {
     });
   });
 
-  it("rejects empty, missing line, zero, or negative numbers", () => {
+  it("parses full line/column ranges and line-only ranges", () => {
+    expect(parseSourceLocation("src/CounterCard.tsx:7:5-20:15")).toEqual({
+      file: "src/CounterCard.tsx",
+      line: 7,
+      column: 5,
+      endLine: 20,
+      endColumn: 15,
+    });
+    expect(parseSourceLocation("my-app/card-v2.tsx:7-20")).toEqual({
+      file: "my-app/card-v2.tsx",
+      line: 7,
+      endLine: 20,
+    });
+    expect(parseSourceLocation("C:\\my-app\\src\\App.tsx:8:2-15:10")).toEqual({
+      file: "C:\\my-app\\src\\App.tsx",
+      line: 8,
+      column: 2,
+      endLine: 15,
+      endColumn: 10,
+    });
+  });
+
+  it("rejects empty, missing line, zero, negative, or inverted ranges", () => {
     expect(parseSourceLocation("")).toBeNull();
     expect(parseSourceLocation("   ")).toBeNull();
     expect(parseSourceLocation("src/App.tsx")).toBeNull();
@@ -48,16 +70,34 @@ describe("parseSourceLocation", () => {
     expect(parseSourceLocation("src/App.tsx:-5")).toBeNull();
     expect(parseSourceLocation(":10:2")).toBeNull();
     expect(parseSourceLocation("src/App.tsx:abc")).toBeNull();
+    expect(parseSourceLocation("src/App.tsx:20:5-7:1")).toBeNull();
+    expect(parseSourceLocation("src/App.tsx:7:0-20:5")).toBeNull();
   });
 });
 
 describe("formatSourceLocation", () => {
-  it("formats with and without column", () => {
+  it("formats with and without column or end range", () => {
     expect(formatSourceLocation({ file: "src/App.tsx", line: 10, column: 3 })).toBe(
       "src/App.tsx:10:3",
     );
     expect(formatSourceLocation({ file: "src/App.tsx", line: 10 })).toBe(
       "src/App.tsx:10",
     );
+    expect(
+      formatSourceLocation({
+        file: "src/CounterCard.tsx",
+        line: 7,
+        column: 5,
+        endLine: 20,
+        endColumn: 15,
+      }),
+    ).toBe("src/CounterCard.tsx:7:5-20:15");
+    expect(
+      formatSourceLocation({
+        file: "src/CounterCard.tsx",
+        line: 7,
+        endLine: 20,
+      }),
+    ).toBe("src/CounterCard.tsx:7-20");
   });
 });
