@@ -93,9 +93,13 @@ export function sourceAttrPlugin(options: SourceAttrPluginOptions = {}): Plugin 
       return null;
     },
 
-    transformIndexHtml(html: string, ctx) {
-      const displayPath = ctx.filename ? toDisplayPath(projectRoot, ctx.filename) : "index.html";
-      return transformHtmlSource(html, displayPath, attributeName) ?? html;
+    transformIndexHtml: {
+      // Run before Vite injects /@vite/client so line numbers match the real index.html file.
+      order: "pre",
+      handler(html: string, ctx) {
+        const displayPath = ctx.filename ? toDisplayPath(projectRoot, ctx.filename) : "index.html";
+        return transformHtmlSource(html, displayPath, attributeName) ?? html;
+      },
     },
   };
 }

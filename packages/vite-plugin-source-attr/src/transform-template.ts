@@ -129,15 +129,18 @@ function findMatchingCloseEnd(
   return searchStart;
 }
 
+const SPA_MOUNT_ID_REGEX = /\bid\s*=\s*["'](?:root|app|__next|__nuxt)["']/i;
+
 /**
  * Scans an HTML or Vue template slice and injects `data-source` ranges onto
- * lowercase HTML elements using line/column positions in the full original file.
+ * elements using line/column positions in the full original file.
  *
  * @param fullSource - Entire `.html` or `.vue` file content.
  * @param sliceStart - Start offset within `fullSource` to scan.
  * @param sliceEnd - Exclusive end offset within `fullSource` to scan.
  * @param displayPath - Relative file path recorded in the attribute value.
  * @param attributeName - Attribute name to inject (default `data-source`).
+ * @param skipSpaMountIds - Skip `#root`/`#app` SPA mount containers when transforming `index.html`.
  * @returns List of text insertions into `fullSource`.
  */
 function collectTemplateInsertions(
@@ -146,6 +149,7 @@ function collectTemplateInsertions(
   sliceEnd: number,
   displayPath: string,
   attributeName: string,
+  skipSpaMountIds: boolean,
 ): TextInsertion[] {
   const insertions: TextInsertion[] = [];
   const attrCheck = new RegExp(`\\b${attributeName}\\s*=`, "i");
@@ -193,7 +197,8 @@ function collectTemplateInsertions(
     }
 
     const tagChunk = fullSource.slice(ltIndex, tagEnd + 1);
-    if (!SKIPPED_HTML_TAGS.has(lowerTag) && !attrCheck.test(tagChunk)) {
+    const isSpaMountContainer = skipSpaMountIds && SPA_MOUNT_ID_REGEX.test(tagChunk);
+    if (!SKIPPED_HTML_TAGS.has(lowerTag) && !isSpaMountContainer && !attrCheck.test(tagChunk)) {
       const isSelfClosing = fullSource[tagEnd - 1] === "/" || VOID_HTML_TAGS.has(lowerTag);
       const elementEndOffset = isSelfClosing
         ? tagEnd + 1
@@ -242,6 +247,7 @@ export function transformVueTemplate(
     closeIndex,
     displayPath,
     attributeName,
+    false,
   );
   if (insertions.length === 0) {
     return null;
@@ -250,7 +256,8 @@ export function transformVueTemplate(
 }
 
 /**
- * Injects `data-source` onto HTML elements inside a plain `.html` document.
+ * Injects `data-source` onto HTML elements inside a plain `.html` document,
+ * skipping SPA mount containers (`#root`, `#app`, `#__next`, `#__nuxt`).
  *
  * @param code - Full HTML file text.
  * @param displayPath - Relative path recorded in the attribute value.
@@ -262,7 +269,14 @@ export function transformHtmlSource(
   displayPath: string,
   attributeName = "data-source",
 ): string | null {
-  const insertions = collectTemplateInsertions(code, 0, code.length, displayPath, attributeName);
+  const insertions = collectTemplateInsertions(
+    code,
+    0,
+    code.length,
+    displayPath,
+    attributeName,
+    true,
+  );
   if (insertions.length === 0) {
     return null;
   }

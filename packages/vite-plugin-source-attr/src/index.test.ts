@@ -70,12 +70,13 @@ describe("vite-plugin-source-attr", () => {
     expect(output).toContain('<button data-source="src/App.vue:11:5-11:41" @click="count++">');
   });
 
-  it("transforms plain HTML elements while skipping head, body, script, and comments", () => {
+  it("transforms plain HTML elements while skipping head, body, SPA mount divs, script, and comments", () => {
     const input = [
       "<!DOCTYPE html>",
       "<html>",
       "  <head><title>Demo</title></head>",
       "  <body>",
+      '    <div id="root"></div>',
       "    <!-- <div>ignored</div> -->",
       "    <main><h1>Hello</h1></main>",
       "    <script>const x = '<span>no</span>';</script>",
@@ -87,8 +88,10 @@ describe("vite-plugin-source-attr", () => {
     expect(output).not.toBeNull();
     expect(output).toContain("  <body>");
     expect(output).not.toContain("<body data-source");
-    expect(output).toContain('<main data-source="index.html:6:5-6:32">');
-    expect(output).toContain('<h1 data-source="index.html:6:11-6:25">');
+    expect(output).toContain('    <div id="root"></div>');
+    expect(output).not.toContain('<div data-source');
+    expect(output).toContain('<main data-source="index.html:7:5-7:32">');
+    expect(output).toContain('<h1 data-source="index.html:7:11-7:25">');
     expect(output).toContain("<!-- <div>ignored</div> -->");
     expect(output).toContain("<script>const x = '<span>no</span>';</script>");
   });
