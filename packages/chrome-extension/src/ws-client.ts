@@ -3,6 +3,7 @@ import {
   MessageType,
   parseMessage,
   type RevealMessage,
+  type SaveCommentsMessage,
 } from "@click-to-code/protocol";
 import { ConnectionState } from "./connection-state.js";
 
@@ -188,6 +189,20 @@ export class VsCodeWsClient {
    * @returns Promise resolving to success or structured error.
    */
   public sendReveal(message: RevealMessage): Promise<SendRevealResult> {
+    return this.sendRequest(message);
+  }
+
+  /**
+   * Sends a SaveCommentsMessage to VS Code and resolves with the server's Ack or Error.
+   *
+   * @param message - Validated SaveCommentsMessage payload.
+   * @returns Promise resolving to success or structured error.
+   */
+  public sendSaveComments(message: SaveCommentsMessage): Promise<SendRevealResult> {
+    return this.sendRequest(message);
+  }
+
+  private sendRequest(message: RevealMessage | SaveCommentsMessage): Promise<SendRevealResult> {
     if (!this.socket || this.socket.readyState !== WS_OPEN) {
       return Promise.resolve({
         ok: false,

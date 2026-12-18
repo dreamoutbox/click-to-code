@@ -1,16 +1,52 @@
-import type { SourceLocation } from "@click-to-code/protocol";
+import type { CommentEntry, SourceLocation } from "@click-to-code/protocol";
+import { ActiveTool } from "./active-tool.js";
+import { BottomToolbar } from "./bottom-toolbar.js";
 import { BridgeEvent, PROBE_ATTRIBUTE } from "./bridge-event.js";
+import { CommentLayer } from "./comment-layer.js";
 import { ExtensionMessageType } from "./extension-message-type.js";
+import type { CommentRect, PageComment } from "./page-comment.js";
 import { PickerOverlay, ToastTone } from "./picker-overlay.js";
 import { DataAttributeResolver } from "./resolvers/data-attribute-resolver.js";
+import { collectLocationsInRect, type ViewportRect } from "./selection-matcher.js";
 
 const TOGGLE_DEBOUNCE_MS = 250;
+const MIN_DRAG_DISTANCE_PX = 4;
 
-let pickerActive = false;
+let activeTool: ActiveTool = ActiveTool.None;
+let toolbarVisible = false;
+let isSavingComments = false;
 let probeCounter = 0;
+let commentCounter = 0;
 let lastToggleTimestamp = 0;
+let comments: PageComment[] = [];
+
+// Active drag state in Comment Mode.
+let dragStartX = 0;
+let dragStartY = 0;
+let isDragging = false;
+let suppressNextClick = false;
+
 const overlay = new PickerOverlay();
+const commentLayer = new CommentLayer();
 const fallbackDataAttrResolver = new DataAttributeResolver();
+
+const toolbar = new BottomToolbar({
+  onSelectTool: (tool) => {
+    setActiveTool(tool);
+  },
+  onSave: () => {
+    saveAllCommentsToVsCode();
+  },
+  onClear: () => {
+    comments = [];
+    commentLayer.closeComposer();
+    renderCommentState();
+    overlay.showToast("Cleared all comments on this page", ToastTone.Info);
+  },
+  onClose: () => {
+    closeToolbarAndTools();
+  },
+});
 
 /**
  * Formats a resolved location concisely for the hover label and toast
@@ -84,8 +120,8 @@ function formatHoverLabel(element: Element): string {
   return `<${tag}> ${formatLocationBadge(location)}`;
 }
 
-function isOwnOverlayElement(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && target.dataset.clickToCodeUi === "true";
+function isOwnUiTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[data-click-to-code-ui="true"]') !== null;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -96,84 +132,128 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
-function handleMouseMove(event: MouseEvent): void {
-  if (!pickerActive) {
-    return;
+function renderCommentState(): void {
+  commentLayer.renderComments(comments, {
+    onEdit: (comment) => {
+      openEditComment(comment);
+    },
+    onDelete: (id) => {
+      comments = comments.filter((item) => item.id !== id);
+      commentLayer.closeComposer();
+      renderCommentState();
+    },
+  });
+
+  if (toolbarVisible) {
+    toolbar.render(activeTool, comments.length, isSavingComments);
   }
-  const target = event.target;
-  if (!(target instanceof Element) || isOwnOverlayElement(target)) {
-    return;
-  }
-  overlay.highlight(target, formatHoverLabel(target));
 }
 
-function handleGlobalKeyDown(event: KeyboardEvent): void {
-  if (pickerActive && event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    setPickerActive(false);
-    overlay.showToast("Click to Code picker cancelled", ToastTone.Info);
+function openEditComment(comment: PageComment): void {
+  commentLayer.openComposer({
+    anchorRect: comment.rect,
+    locations: comment.locations,
+    initialText: comment.text,
+    onSave: (updatedText) => {
+      comments = comments.map((item) =>
+        item.id === comment.id ? { ...item, text: updatedText } : item,
+      );
+      renderCommentState();
+    },
+    onCancel: () => {
+      // Keep existing comment unchanged.
+    },
+  });
+}
+
+function saveAllCommentsToVsCode(): void {
+  if (comments.length === 0 || isSavingComments) {
     return;
   }
 
-  // Fallback Alt+Shift+C listener directly in the page so the shortcut works
-  // even when Chrome does not bind suggested_key automatically.
-  const isToggleShortcut =
-    event.altKey &&
-    event.shiftKey &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    event.code === "KeyC";
-
-  if (!isToggleShortcut) {
-    return;
-  }
-  if (!pickerActive && isEditableElement(event.target)) {
-    return;
+  isSavingComments = true;
+  if (toolbarVisible) {
+    toolbar.render(activeTool, comments.length, true);
   }
 
-  event.preventDefault();
-  event.stopPropagation();
-
-  if (pickerActive) {
-    setPickerActive(false);
-    overlay.showToast("Click to Code picker cancelled", ToastTone.Info);
-    return;
-  }
+  const payload: CommentEntry[] = comments.map((comment) => ({
+    id: comment.id,
+    text: comment.text,
+    locations: comment.locations,
+  }));
 
   chrome.runtime.sendMessage(
-    { type: ExtensionMessageType.TogglePicker },
-    (response: { ok?: boolean; error?: string } | undefined) => {
+    {
+      type: ExtensionMessageType.SaveComments,
+      comments: payload,
+      origin: window.location.origin,
+      pageUrl: window.location.href,
+    },
+    (response: { ok?: boolean; message?: string } | undefined) => {
+      isSavingComments = false;
+      if (toolbarVisible) {
+        toolbar.render(activeTool, comments.length, false);
+      }
+
       if (chrome.runtime.lastError) {
         overlay.showToast(
-          `Click to Code: ${chrome.runtime.lastError.message}`,
+          `Click to Code error: ${chrome.runtime.lastError.message}`,
           ToastTone.Error,
         );
         return;
       }
-      if (response && !response.ok && response.error) {
-        overlay.showToast(`Click to Code: ${response.error}`, ToastTone.Error);
+
+      if (response?.ok) {
+        overlay.showToast(
+          `Saved ${comments.length} comment${comments.length === 1 ? "" : "s"} to VS Code`,
+          ToastTone.Success,
+        );
+      } else {
+        overlay.showToast(
+          `Click to Code: ${response?.message ?? "Failed to save comments to VS Code"}`,
+          ToastTone.Error,
+        );
       }
     },
   );
 }
 
-function handleClick(event: MouseEvent): void {
-  if (!pickerActive) {
+function computeDragViewportRect(x1: number, y1: number, x2: number, y2: number): ViewportRect {
+  return {
+    left: Math.min(x1, x2),
+    top: Math.min(y1, y2),
+    width: Math.abs(x2 - x1),
+    height: Math.abs(y2 - y1),
+  };
+}
+
+function handleInspectMouseMove(event: MouseEvent): void {
+  if (activeTool !== ActiveTool.Inspect) {
     return;
   }
   const target = event.target;
-  if (!(target instanceof Element) || isOwnOverlayElement(target)) {
+  if (!(target instanceof Element) || isOwnUiTarget(target)) {
+    overlay.hideHighlight();
+    return;
+  }
+  overlay.highlight(target, formatHoverLabel(target));
+}
+
+function handleInspectClick(event: MouseEvent): void {
+  if (activeTool !== ActiveTool.Inspect) {
+    return;
+  }
+  const target = event.target;
+  if (!(target instanceof Element) || isOwnUiTarget(target)) {
     return;
   }
 
-  // Prevent normal links or buttons from triggering while picking.
   event.preventDefault();
   event.stopPropagation();
   event.stopImmediatePropagation();
 
   const location = resolveElementLocation(target);
-  setPickerActive(false);
+  setActiveTool(ActiveTool.None);
 
   if (!location) {
     const tag = target.tagName.toLowerCase();
@@ -213,29 +293,226 @@ function handleClick(event: MouseEvent): void {
   );
 }
 
-/**
- * Enables or disables element picker listeners on the current page.
- *
- * @param active - True to start picking, false to restore normal interaction.
- */
-function setPickerActive(active: boolean): void {
-  if (pickerActive === active) {
+function handleCommentMouseDown(event: MouseEvent): void {
+  if (activeTool !== ActiveTool.Comment || event.button !== 0) {
     return;
   }
-  pickerActive = active;
+  if (isOwnUiTarget(event.target)) {
+    return;
+  }
+
+  event.preventDefault();
+  commentLayer.closeComposer();
+
+  isDragging = true;
+  dragStartX = event.clientX;
+  dragStartY = event.clientY;
+  commentLayer.updateMarquee({
+    left: dragStartX,
+    top: dragStartY,
+    width: 0,
+    height: 0,
+  });
+}
+
+function handleCommentMouseMove(event: MouseEvent): void {
+  if (!isDragging || activeTool !== ActiveTool.Comment) {
+    return;
+  }
+  event.preventDefault();
+  const rect = computeDragViewportRect(dragStartX, dragStartY, event.clientX, event.clientY);
+  commentLayer.updateMarquee(rect);
+}
+
+function handleCommentMouseUp(event: MouseEvent): void {
+  if (!isDragging || activeTool !== ActiveTool.Comment) {
+    return;
+  }
+
+  isDragging = false;
+  commentLayer.hideMarquee();
+  suppressNextClick = true;
+  setTimeout(() => {
+    suppressNextClick = false;
+  }, 50);
+
+  const dragRect = computeDragViewportRect(dragStartX, dragStartY, event.clientX, event.clientY);
+  const clickedElement =
+    event.target instanceof Element && !isOwnUiTarget(event.target) ? event.target : null;
+
+  let targetViewportRect = dragRect;
+  let locations: SourceLocation[];
+
+  if (dragRect.width < MIN_DRAG_DISTANCE_PX && dragRect.height < MIN_DRAG_DISTANCE_PX) {
+    // Small click without dragging: wrap the clicked element directly.
+    if (clickedElement) {
+      const elRect = clickedElement.getBoundingClientRect();
+      targetViewportRect = {
+        left: elRect.left,
+        top: elRect.top,
+        width: elRect.width,
+        height: elRect.height,
+      };
+      const resolved = resolveElementLocation(clickedElement);
+      locations = resolved ? [resolved] : [];
+    } else {
+      locations = [];
+    }
+  } else {
+    locations = collectLocationsInRect(dragRect, resolveElementLocation);
+  }
+
+  const docRect: CommentRect = {
+    left: targetViewportRect.left + window.scrollX,
+    top: targetViewportRect.top + window.scrollY,
+    width: Math.max(targetViewportRect.width, 20),
+    height: Math.max(targetViewportRect.height, 20),
+  };
+
+  commentLayer.openComposer({
+    anchorRect: docRect,
+    locations,
+    onSave: (text) => {
+      commentCounter += 1;
+      comments = [
+        ...comments,
+        {
+          id: `comment-${commentCounter}`,
+          text,
+          rect: docRect,
+          locations,
+        },
+      ];
+      renderCommentState();
+    },
+    onCancel: () => {
+      // Discard unfinished draft.
+    },
+  });
+}
+
+function handleCommentClickCapture(event: MouseEvent): void {
+  if (activeTool !== ActiveTool.Comment || isOwnUiTarget(event.target)) {
+    return;
+  }
+  if (suppressNextClick) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+  }
+}
+
+function handleGlobalKeyDown(event: KeyboardEvent): void {
+  if (event.key === "Escape") {
+    if (commentLayer.isComposerOpen()) {
+      event.preventDefault();
+      event.stopPropagation();
+      commentLayer.closeComposer();
+      return;
+    }
+    if (activeTool !== ActiveTool.None || toolbarVisible) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeToolbarAndTools();
+      overlay.showToast("Click to Code closed", ToastTone.Info);
+      return;
+    }
+  }
+
+  // Fallback Alt+Shift+C listener directly in the page so the shortcut works
+  // even when Chrome does not bind suggested_key automatically.
+  const isToggleShortcut =
+    event.altKey &&
+    event.shiftKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    event.code === "KeyC";
+
+  if (!isToggleShortcut) {
+    return;
+  }
+  if (activeTool === ActiveTool.None && isEditableElement(event.target)) {
+    return;
+  }
+
+  event.preventDefault();
+  event.stopPropagation();
+
+  if (activeTool === ActiveTool.Inspect) {
+    setActiveTool(ActiveTool.None);
+    overlay.showToast("Click to Code picker cancelled", ToastTone.Info);
+    return;
+  }
+
+  chrome.runtime.sendMessage(
+    { type: ExtensionMessageType.TogglePicker },
+    (response: { ok?: boolean; error?: string } | undefined) => {
+      if (chrome.runtime.lastError) {
+        overlay.showToast(
+          `Click to Code: ${chrome.runtime.lastError.message}`,
+          ToastTone.Error,
+        );
+        return;
+      }
+      if (response && !response.ok && response.error) {
+        overlay.showToast(`Click to Code: ${response.error}`, ToastTone.Error);
+      }
+    },
+  );
+}
+
+function detachToolListeners(): void {
+  document.documentElement.style.cursor = "";
+  window.removeEventListener("mousemove", handleInspectMouseMove, true);
+  window.removeEventListener("click", handleInspectClick, true);
+  window.removeEventListener("mousedown", handleCommentMouseDown, true);
+  window.removeEventListener("mousemove", handleCommentMouseMove, true);
+  window.removeEventListener("mouseup", handleCommentMouseUp, true);
+  window.removeEventListener("click", handleCommentClickCapture, true);
+  overlay.hideHighlight();
+  commentLayer.hideMarquee();
+  isDragging = false;
+}
+
+/**
+ * Switches between Inspect mode, Comment mode, and idle while keeping the
+ * bottom toolbar synchronized.
+ *
+ * @param nextTool - Tool mode to activate.
+ */
+function setActiveTool(nextTool: ActiveTool): void {
+  detachToolListeners();
+  activeTool = nextTool;
   lastToggleTimestamp = Date.now();
 
-  if (active) {
+  if (nextTool === ActiveTool.Inspect) {
+    toolbarVisible = true;
     document.documentElement.style.cursor = "crosshair";
-    window.addEventListener("mousemove", handleMouseMove, true);
-    window.addEventListener("click", handleClick, true);
-    overlay.showToast("Click an element to open in VS Code (Esc to cancel)", ToastTone.Info);
-  } else {
-    document.documentElement.style.cursor = "";
-    window.removeEventListener("mousemove", handleMouseMove, true);
-    window.removeEventListener("click", handleClick, true);
-    overlay.hideHighlight();
+    window.addEventListener("mousemove", handleInspectMouseMove, true);
+    window.addEventListener("click", handleInspectClick, true);
+    overlay.showToast("Inspect Mode: click an element to open in VS Code (Esc to close)", ToastTone.Info);
+  } else if (nextTool === ActiveTool.Comment) {
+    toolbarVisible = true;
+    document.documentElement.style.cursor = "crosshair";
+    window.addEventListener("mousedown", handleCommentMouseDown, true);
+    window.addEventListener("mousemove", handleCommentMouseMove, true);
+    window.addEventListener("mouseup", handleCommentMouseUp, true);
+    window.addEventListener("click", handleCommentClickCapture, true);
+    overlay.showToast("Comment Mode: drag to select an area and type a comment", ToastTone.Info);
   }
+
+  if (toolbarVisible) {
+    toolbar.render(activeTool, comments.length, isSavingComments);
+  }
+  renderCommentState();
+}
+
+function closeToolbarAndTools(): void {
+  detachToolListeners();
+  commentLayer.closeComposer();
+  activeTool = ActiveTool.None;
+  toolbarVisible = false;
+  toolbar.hide();
 }
 
 // Always listen for Escape and Alt+Shift+C on the page.
@@ -248,16 +525,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === ExtensionMessageType.TogglePicker) {
     // Guard against double-toggle if both chrome.commands and page keydown fire together.
     if (Date.now() - lastToggleTimestamp < TOGGLE_DEBOUNCE_MS) {
-      sendResponse({ active: pickerActive });
+      sendResponse({ active: activeTool === ActiveTool.Inspect });
       return;
     }
-    setPickerActive(!pickerActive);
-    sendResponse({ active: pickerActive });
+    const nextTool = activeTool === ActiveTool.Inspect ? ActiveTool.None : ActiveTool.Inspect;
+    setActiveTool(nextTool);
+    sendResponse({ active: activeTool === ActiveTool.Inspect });
+    return;
+  }
+  if (message.type === ExtensionMessageType.OpenCommentMode) {
+    setActiveTool(ActiveTool.Comment);
+    sendResponse({ active: true });
     return;
   }
   if (message.type === ExtensionMessageType.SetPickerActive) {
-    setPickerActive(Boolean(message.active));
-    sendResponse({ active: pickerActive });
+    setActiveTool(message.active ? ActiveTool.Inspect : ActiveTool.None);
+    sendResponse({ active: activeTool === ActiveTool.Inspect });
     return;
   }
   if (message.type === ExtensionMessageType.ShowToast && typeof message.message === "string") {

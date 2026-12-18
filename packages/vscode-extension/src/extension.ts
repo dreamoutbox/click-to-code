@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { basename, isAbsolute, relative } from "node:path";
-import { ErrorCode, type RevealMessage } from "@click-to-code/protocol";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { basename, isAbsolute, join, relative } from "node:path";
+import {
+  ErrorCode,
+  type RevealMessage,
+  type SaveCommentsMessage,
+} from "@click-to-code/protocol";
 import * as vscode from "vscode";
 import { CodeHighlighter } from "./code-highlighter.js";
 import {
@@ -8,6 +13,7 @@ import {
   searchCommandCatalog,
   type CommandSuggestion,
 } from "./command-catalog.js";
+import { formatSavedComments } from "./comment-formatter.js";
 import { ControlPanelViewProvider } from "./control-panel-view.js";
 import { generateAuthToken, validateServerConfig } from "./network-config.js";
 import {
@@ -22,6 +28,8 @@ import { ServerStatusBar } from "./status-bar.js";
 
 const CONFIG_SECTION = "clickToCode";
 const RESTART_COMMAND = "clickToCode.restartServer";
+const COMMENTS_STATE_KEY = "clickToCode.savedCommentsText";
+const COMMENTS_FILE_NAME = "click-to-code-comments.md";
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 9123;
 const DEFAULT_HIGHLIGHT_DURATION_MS = 2500;
@@ -36,6 +44,7 @@ interface ExtensionSettings {
   highlightDurationMs: number;
   autoAddToChat: boolean;
   aiChatCommand: string;
+  autoSendCommentsToChat: boolean;
 }
 
 /**
@@ -121,6 +130,7 @@ function readSettings(): ExtensionSettings {
     ),
     autoAddToChat: config.get<boolean>("autoAddToChat", false),
     aiChatCommand: config.get<string>("aiChatCommand", ""),
+    autoSendCommentsToChat: config.get<boolean>("autoSendCommentsToChat", false),
   };
 }
 
@@ -199,9 +209,57 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const highlighter = new CodeHighlighter();
   const statusBar = new ServerStatusBar(RESTART_COMMAND);
   let suppressConfigRestart = false;
+  let savedCommentsText = context.workspaceState.get<string>(COMMENTS_STATE_KEY, "");
+  let commentsRevision = 0;
   const stateListeners: Array<() => void> = [];
 
   await ensureAuthToken();
+
+  /**
+   * Writes the formatted comments to a real markdown file under extension storage,
+   * selects its full content in an editor, and executes the configured AI chat command.
+   */
+  const sendCommentsToAiChat = async (text: string): Promise<void> => {
+    const trimmed = text.trim();
+    if (trimmed.length === 0) {
+      void vscode.window.showInformationMessage("Click to Code: no saved comments to send.");
+      return;
+    }
+
+    const settings = readSettings();
+    const chatCommand = settings.aiChatCommand.trim();
+    if (chatCommand.length === 0) {
+      void vscode.window.showWarningMessage(
+        "Click to Code: configure an AI Chat command in the sidebar before sending comments.",
+      );
+      return;
+    }
+
+    try {
+      mkdirSync(context.globalStorageUri.fsPath, { recursive: true });
+      const commentsFile = join(context.globalStorageUri.fsPath, COMMENTS_FILE_NAME);
+      writeFileSync(commentsFile, `${trimmed}\n`, "utf8");
+
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(commentsFile));
+      const editor = await vscode.window.showTextDocument(document, {
+        preview: true,
+        preserveFocus: false,
+      });
+
+      const lastLine = Math.max(0, document.lineCount - 1);
+      const lastChar = document.lineAt(lastLine).text.length;
+      const fullRange = new vscode.Range(0, 0, lastLine, lastChar);
+      editor.selection = new vscode.Selection(fullRange.start, fullRange.end);
+      editor.revealRange(fullRange);
+
+      await vscode.commands.executeCommand(chatCommand);
+    } catch (err: unknown) {
+      const reason = err instanceof Error ? err.message : String(err);
+      void vscode.window.showWarningMessage(
+        `Click to Code: failed to send comments using "${chatCommand}": ${reason}`,
+      );
+    }
+  };
 
   const server = new RevealServer({
     onStateChange: (snapshot) => {
@@ -209,6 +267,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       for (const listener of stateListeners) {
         listener();
       }
+    },
+    onSaveComments: async (message: SaveCommentsMessage): Promise<RevealHandlerResult> => {
+      const settings = readSettings();
+      const workspaceFolders = getWorkspaceFolders();
+      const effectiveRoots = buildEffectiveRoots(settings.roots, workspaceFolders);
+      const formatted = formatSavedComments(message, effectiveRoots, workspaceFolders[0]);
+
+      savedCommentsText = formatted;
+      commentsRevision += 1;
+      await context.workspaceState.update(COMMENTS_STATE_KEY, savedCommentsText);
+
+      for (const listener of stateListeners) {
+        listener();
+      }
+
+      if (settings.autoSendCommentsToChat) {
+        await sendCommentsToAiChat(formatted);
+      }
+
+      return { ok: true, file: `${message.comments.length} comments` };
     },
     onReveal: async (message: RevealMessage): Promise<RevealHandlerResult> => {
       const settings = readSettings();
@@ -297,6 +375,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         highlightDurationMs: settings.highlightDurationMs,
         autoAddToChat: settings.autoAddToChat,
         aiChatCommand: settings.aiChatCommand,
+        autoSendCommentsToChat: settings.autoSendCommentsToChat,
+        commentsText: savedCommentsText,
+        commentsRevision,
         roots: settings.roots,
         snapshot: server.getSnapshot(),
       };
@@ -345,6 +426,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const registeredIds = await vscode.commands.getCommands(true);
       const catalog = buildCommandCatalog(registeredIds, collectContributedCommands());
       return searchCommandCatalog(catalog, query);
+    },
+    onUpdateCommentsText: async (text: string) => {
+      savedCommentsText = text;
+      await context.workspaceState.update(COMMENTS_STATE_KEY, savedCommentsText);
+    },
+    onUpdateAutoSendComments: async (enabled: boolean) => {
+      const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
+      await config.update("autoSendCommentsToChat", enabled, vscode.ConfigurationTarget.Global);
+    },
+    onSendCommentsToChat: async (text: string) => {
+      await sendCommentsToAiChat(text);
+    },
+    onClearComments: async () => {
+      savedCommentsText = "";
+      commentsRevision += 1;
+      await context.workspaceState.update(COMMENTS_STATE_KEY, "");
     },
     onAddRoot: async () => {
       const folders = getWorkspaceFolders();
@@ -419,7 +516,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (
       event.affectsConfiguration(`${CONFIG_SECTION}.roots`) ||
       event.affectsConfiguration(`${CONFIG_SECTION}.autoAddToChat`) ||
-      event.affectsConfiguration(`${CONFIG_SECTION}.aiChatCommand`)
+      event.affectsConfiguration(`${CONFIG_SECTION}.aiChatCommand`) ||
+      event.affectsConfiguration(`${CONFIG_SECTION}.autoSendCommentsToChat`)
     ) {
       panelProvider.postState();
     }

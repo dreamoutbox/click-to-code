@@ -16,6 +16,9 @@ export interface ControlPanelState {
   highlightDurationMs: number;
   autoAddToChat: boolean;
   aiChatCommand: string;
+  autoSendCommentsToChat: boolean;
+  commentsText: string;
+  commentsRevision: number;
   roots: ProjectRoot[];
   snapshot: ServerSnapshot;
   validationError?: string;
@@ -46,6 +49,10 @@ export interface ControlPanelHandlers {
   onToggleRoot: (id: string, enabled: boolean) => Promise<void>;
   onUpdateAiChat: (autoAddToChat: boolean, aiChatCommand: string) => Promise<void>;
   onSearchCommands: (query: string) => Promise<CommandSuggestion[]>;
+  onUpdateCommentsText: (text: string) => Promise<void>;
+  onUpdateAutoSendComments: (enabled: boolean) => Promise<void>;
+  onSendCommentsToChat: (text: string) => Promise<void>;
+  onClearComments: () => Promise<void>;
 }
 
 interface IncomingPanelMessage {
@@ -62,6 +69,8 @@ interface IncomingPanelMessage {
   autoAddToChat?: boolean;
   aiChatCommand?: string;
   query?: string;
+  commentsText?: string;
+  autoSendCommentsToChat?: boolean;
 }
 
 /**
@@ -187,6 +196,34 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
             suggestions,
           });
         }
+        break;
+      }
+      case PanelMessageType.UpdateCommentsText: {
+        await this.handlers.onUpdateCommentsText(String(message.commentsText ?? ""));
+        break;
+      }
+      case PanelMessageType.UpdateAutoSendComments: {
+        await this.handlers.onUpdateAutoSendComments(
+          Boolean(message.autoSendCommentsToChat),
+        );
+        this.postState();
+        break;
+      }
+      case PanelMessageType.SendCommentsToChat: {
+        const text = String(message.commentsText ?? "");
+        await this.handlers.onUpdateCommentsText(text);
+        await this.handlers.onSendCommentsToChat(text);
+        break;
+      }
+      case PanelMessageType.CopyComments: {
+        const text = String(message.commentsText ?? this.handlers.getState().commentsText);
+        await vscode.env.clipboard.writeText(text);
+        void vscode.window.showInformationMessage("Saved comments copied to clipboard.");
+        break;
+      }
+      case PanelMessageType.ClearComments: {
+        await this.handlers.onClearComments();
+        this.postState();
         break;
       }
       case PanelMessageType.AddRoot:
@@ -315,7 +352,7 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       margin: 0;
       cursor: pointer;
     }
-    input[type="text"], input[type="number"] {
+    input[type="text"], input[type="number"], textarea {
       width: 100%;
       box-sizing: border-box;
       padding: 5px 7px;
@@ -324,8 +361,15 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       color: var(--vscode-input-foreground);
       border: 1px solid var(--vscode-input-border, transparent);
       border-radius: 2px;
+      font-family: var(--vscode-font-family);
+      font-size: var(--vscode-font-size);
     }
-    input.mono {
+    textarea {
+      resize: vertical;
+      min-height: 110px;
+      line-height: 1.4;
+    }
+    input.mono, textarea.mono {
       font-family: var(--vscode-editor-font-family);
       font-size: 12px;
     }
@@ -532,6 +576,29 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
 
   <div class="section">
     <div class="section-header">
+      <h3 class="section-title">Saved Comments</h3>
+    </div>
+    <div class="checkbox-row">
+      <input id="autoSendCommentsCheckbox" type="checkbox" />
+      <label for="autoSendCommentsCheckbox">Auto send to AI chat when saved</label>
+    </div>
+    <textarea
+      id="commentsTextarea"
+      class="mono"
+      rows="7"
+      placeholder="Comments saved from Chrome Comment Mode will appear here..."
+    ></textarea>
+    <div class="row">
+      <button id="sendCommentsBtn" type="button">Send to AI Chat</button>
+    </div>
+    <div class="row">
+      <button id="copyCommentsBtn" class="secondary" type="button">Copy</button>
+      <button id="clearCommentsBtn" class="secondary" type="button">Clear</button>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-header">
       <h3 class="section-title">Project Roots</h3>
       <button id="addRootBtn" class="compact" type="button">+ Add Folder</button>
     </div>
@@ -556,12 +623,15 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
     const autoAddToChatCheckbox = document.getElementById("autoAddToChatCheckbox");
     const aiChatCommandInput = document.getElementById("aiChatCommandInput");
     const commandDropdown = document.getElementById("commandDropdown");
+    const autoSendCommentsCheckbox = document.getElementById("autoSendCommentsCheckbox");
+    const commentsTextarea = document.getElementById("commentsTextarea");
     const rootsList = document.getElementById("rootsList");
 
     let currentSuggestions = [];
     let activeSuggestionIndex = -1;
     let searchTimer = null;
     let lastRenderedRootIds = "";
+    let lastCommentsRevision = -1;
 
     function isLoopback(host) {
       const value = (host || "").trim().toLowerCase();
@@ -724,6 +794,39 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
     document.getElementById("saveAiChatBtn").addEventListener("click", () => {
       closeDropdown();
       postAiChatUpdate();
+    });
+
+    autoSendCommentsCheckbox.addEventListener("change", () => {
+      vscode.postMessage({
+        type: MSG.UpdateAutoSendComments,
+        autoSendCommentsToChat: autoSendCommentsCheckbox.checked,
+      });
+    });
+
+    commentsTextarea.addEventListener("input", () => {
+      vscode.postMessage({
+        type: MSG.UpdateCommentsText,
+        commentsText: commentsTextarea.value,
+      });
+    });
+
+    document.getElementById("sendCommentsBtn").addEventListener("click", () => {
+      vscode.postMessage({
+        type: MSG.SendCommentsToChat,
+        commentsText: commentsTextarea.value,
+      });
+    });
+
+    document.getElementById("copyCommentsBtn").addEventListener("click", () => {
+      vscode.postMessage({
+        type: MSG.CopyComments,
+        commentsText: commentsTextarea.value,
+      });
+    });
+
+    document.getElementById("clearCommentsBtn").addEventListener("click", () => {
+      commentsTextarea.value = "";
+      vscode.postMessage({ type: MSG.ClearComments });
     });
 
     document.getElementById("applyBtn").addEventListener("click", () => {
@@ -891,6 +994,14 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       autoAddToChatCheckbox.checked = Boolean(state.autoAddToChat);
       if (document.activeElement !== aiChatCommandInput) {
         aiChatCommandInput.value = state.aiChatCommand || "";
+      }
+      autoSendCommentsCheckbox.checked = Boolean(state.autoSendCommentsToChat);
+      if (
+        state.commentsRevision !== lastCommentsRevision ||
+        document.activeElement !== commentsTextarea
+      ) {
+        commentsTextarea.value = state.commentsText || "";
+        lastCommentsRevision = state.commentsRevision;
       }
       updateWarning();
 

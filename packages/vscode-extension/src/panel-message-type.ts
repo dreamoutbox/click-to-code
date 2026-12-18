@@ -17,4 +17,9 @@ export enum PanelMessageType {
   UpdateAiChat = "updateAiChat",
   SearchCommands = "searchCommands",
   CommandSuggestions = "commandSuggestions",
+  UpdateCommentsText = "updateCommentsText",
+  UpdateAutoSendComments = "updateAutoSendComments",
+  SendCommentsToChat = "sendCommentsToChat",
+  CopyComments = "copyComments",
+  ClearComments = "clearComments",
 }

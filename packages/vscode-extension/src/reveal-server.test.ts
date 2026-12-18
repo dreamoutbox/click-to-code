@@ -112,4 +112,41 @@ describe("RevealServer", () => {
     expect(await pongPromise).toEqual({ type: MessageType.Pong });
     client.close();
   });
+
+  it("dispatches saveComments payloads and returns Ack", async () => {
+    let receivedCount = 0;
+    const server = new RevealServer({
+      onReveal: async (message) => ({ ok: true, file: message.file }),
+      onSaveComments: async (message) => {
+        receivedCount = message.comments.length;
+        return { ok: true, file: `${receivedCount} comments` };
+      },
+    });
+    servers.push(server);
+
+    const port = await server.start("127.0.0.1", 0);
+    const client = await openClient(`ws://127.0.0.1:${port}`);
+
+    const ackPromise = nextMessage(client);
+    client.send(
+      JSON.stringify({
+        type: MessageType.SaveComments,
+        origin: "http://localhost:3000",
+        comments: [
+          {
+            id: "c1",
+            text: "Fix alignment",
+            locations: [{ file: "src/App.tsx", line: 5, endLine: 8 }],
+          },
+        ],
+      }),
+    );
+
+    expect(await ackPromise).toEqual({
+      type: MessageType.Ack,
+      file: "1 comments",
+    });
+    expect(receivedCount).toBe(1);
+    client.close();
+  });
 });

@@ -3,6 +3,7 @@ import { applyInsertions, offsetToLineColumn, type TextInsertion } from "./text-
 const SKIPPED_HTML_TAGS = new Set([
   "html",
   "head",
+  "body",
   "meta",
   "link",
   "title",
@@ -13,7 +14,9 @@ const SKIPPED_HTML_TAGS = new Set([
   "component",
   "transition",
   "transition-group",
+  "transitiongroup",
   "keep-alive",
+  "keepalive",
   "teleport",
   "suspense",
 ]);
@@ -189,13 +192,8 @@ function collectTemplateInsertions(
       continue;
     }
 
-    const isLowercaseIntrinsic = rawTagName[0] >= "a" && rawTagName[0] <= "z";
     const tagChunk = fullSource.slice(ltIndex, tagEnd + 1);
-    if (
-      isLowercaseIntrinsic &&
-      !SKIPPED_HTML_TAGS.has(lowerTag) &&
-      !attrCheck.test(tagChunk)
-    ) {
+    if (!SKIPPED_HTML_TAGS.has(lowerTag) && !attrCheck.test(tagChunk)) {
       const isSelfClosing = fullSource[tagEnd - 1] === "/" || VOID_HTML_TAGS.has(lowerTag);
       const elementEndOffset = isSelfClosing
         ? tagEnd + 1

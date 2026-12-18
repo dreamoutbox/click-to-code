@@ -2,18 +2,39 @@ import ts from "typescript";
 import { applyInsertions, type TextInsertion } from "./text-edit.js";
 
 /**
- * Checks whether a JSX tag name represents an intrinsic DOM element (lowercase)
- * rather than a React component or member expression.
+ * React built-in non-DOM wrappers that reject or warn on unknown `data-*` props.
+ */
+const SKIPPED_REACT_COMPONENTS = new Set([
+  "Fragment",
+  "StrictMode",
+  "Suspense",
+  "Profiler",
+]);
+
+/**
+ * Checks whether a JSX tag name should be skipped (React built-in wrappers or
+ * Context Provider/Consumer) rather than annotated with `data-source`.
+ * Both intrinsic HTML tags (`div`, `button`) and UI library components
+ * (`Button`, `Card`, `Dialog.Content`) are annotated so libraries like MUI,
+ * Radix, and Chakra map directly to user source lines.
  *
  * @param tagName - TypeScript AST node for the JSX tag name.
- * @returns True when the tag is a lowercase HTML/SVG element.
+ * @returns True when `data-source` can be safely injected on this element.
  */
-function isIntrinsicTag(tagName: ts.JsxTagNameExpression): boolean {
-  if (!ts.isIdentifier(tagName)) {
-    return false;
+function shouldAnnotateJsxTag(tagName: ts.JsxTagNameExpression): boolean {
+  if (ts.isIdentifier(tagName)) {
+    return !SKIPPED_REACT_COMPONENTS.has(tagName.text);
   }
-  const text = tagName.text;
-  return text.length > 0 && text[0] >= "a" && text[0] <= "z";
+
+  if (ts.isPropertyAccessExpression(tagName)) {
+    const member = tagName.name.text;
+    if (SKIPPED_REACT_COMPONENTS.has(member) || member === "Provider" || member === "Consumer") {
+      return false;
+    }
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -34,8 +55,8 @@ function hasJsxAttribute(attributes: ts.JsxAttributes, attributeName: string): b
 
 /**
  * Injects `data-source="<relativePath>:<startLine>:<startCol>-<endLine>:<endCol>"`
- * onto intrinsic JSX elements in a `.tsx` or `.jsx` source string so clicking
- * an element highlights its full opening-to-closing block in VS Code.
+ * onto JSX elements and components in a `.tsx` or `.jsx` source string so clicking
+ * an element (including MUI/Chakra/Radix components) highlights its full block in VS Code.
  *
  * @param code - Original JSX/TSX source code.
  * @param displayPath - Relative path recorded inside the attribute value.
@@ -43,7 +64,7 @@ function hasJsxAttribute(attributes: ts.JsxAttributes, attributeName: string): b
  * @param attributeName - Attribute name to inject (default `data-source`).
  * @returns Transformed source string, or null when no edits were needed.
  * @example
- * transformJsxSource("export const A = () => <button>Hi</button>;", "src/A.tsx", true);
+ * transformJsxSource("export const A = () => <Button>Hi</Button>;", "src/A.tsx", true);
  */
 export function transformJsxSource(
   code: string,
@@ -57,7 +78,7 @@ export function transformJsxSource(
 
   const visit = (node: ts.Node): void => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-      if (isIntrinsicTag(node.tagName) && !hasJsxAttribute(node.attributes, attributeName)) {
+      if (shouldAnnotateJsxTag(node.tagName) && !hasJsxAttribute(node.attributes, attributeName)) {
         // Use the enclosing JsxElement so opening-to-closing multiline blocks are highlighted in full.
         const spanNode =
           ts.isJsxOpeningElement(node) && ts.isJsxElement(node.parent) ? node.parent : node;
@@ -65,7 +86,8 @@ export function transformJsxSource(
         const endPos = spanNode.getEnd();
         const start = sourceFile.getLineAndCharacterOfPosition(startPos);
         const end = sourceFile.getLineAndCharacterOfPosition(endPos);
-        const insertOffset = node.tagName.getEnd();
+        // `attributes.pos` sits immediately after `tagName` and any TS generic `<T>` type arguments.
+        const insertOffset = node.attributes.pos;
 
         insertions.push({
           offset: insertOffset,

@@ -5,6 +5,7 @@ import {
   parseMessage,
   type ProtocolMessage,
   type RevealMessage,
+  type SaveCommentsMessage,
 } from "@click-to-code/protocol";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { isLoopbackHost, tokensMatch } from "./network-config.js";
@@ -37,6 +38,7 @@ export interface ServerSnapshot {
  */
 export interface RevealServerOptions {
   onReveal: (message: RevealMessage) => Promise<RevealHandlerResult>;
+  onSaveComments?: (message: SaveCommentsMessage) => Promise<RevealHandlerResult>;
   onStateChange?: (snapshot: ServerSnapshot) => void;
 }
 
@@ -252,6 +254,19 @@ export class RevealServer {
       return;
     }
 
+    if (message.type === MessageType.SaveComments) {
+      if (!this.options.onSaveComments) {
+        this.send(socket, {
+          type: MessageType.Error,
+          code: ErrorCode.InternalError,
+          message: "Server does not handle saved comments",
+        });
+        return;
+      }
+      await this.dispatchHandler(socket, () => this.options.onSaveComments!(message));
+      return;
+    }
+
     if (message.type !== MessageType.Reveal) {
       this.send(socket, {
         type: MessageType.Error,
@@ -261,8 +276,15 @@ export class RevealServer {
       return;
     }
 
+    await this.dispatchHandler(socket, () => this.options.onReveal(message));
+  }
+
+  private async dispatchHandler(
+    socket: WebSocket,
+    handler: () => Promise<RevealHandlerResult>,
+  ): Promise<void> {
     try {
-      const outcome = await this.options.onReveal(message);
+      const outcome = await handler();
       if (outcome.ok) {
         this.send(socket, { type: MessageType.Ack, file: outcome.file });
       } else {

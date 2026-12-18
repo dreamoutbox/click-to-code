@@ -14,6 +14,7 @@ const portInput = document.getElementById("portInput") as HTMLInputElement;
 const tokenInput = document.getElementById("tokenInput") as HTMLInputElement;
 const hostsInput = document.getElementById("hostsInput") as HTMLInputElement;
 const togglePickerBtn = document.getElementById("togglePickerBtn") as HTMLButtonElement;
+const commentModeBtn = document.getElementById("commentModeBtn") as HTMLButtonElement;
 const saveBtn = document.getElementById("saveBtn") as HTMLButtonElement;
 
 function renderStatus(snapshot: WsClientSnapshot, extraError?: string): void {
@@ -58,6 +59,20 @@ chrome.runtime.onMessage.addListener((message) => {
 togglePickerBtn.addEventListener("click", () => {
   chrome.runtime.sendMessage(
     { type: ExtensionMessageType.TogglePicker },
+    (response: { ok: boolean; error?: string } | undefined) => {
+      if (response?.ok) {
+        window.close();
+      } else if (response?.error) {
+        errorBox.textContent = response.error;
+        errorBox.classList.add("visible");
+      }
+    },
+  );
+});
+
+commentModeBtn.addEventListener("click", () => {
+  chrome.runtime.sendMessage(
+    { type: ExtensionMessageType.OpenCommentMode },
     (response: { ok: boolean; error?: string } | undefined) => {
       if (response?.ok) {
         window.close();

@@ -127,4 +127,43 @@ describe("parseMessage", () => {
     ).toBe(false);
     expect(parseMessage({ type: MessageType.Ack, file: 123 }).ok).toBe(false);
   });
+
+  it("parses valid saveComments messages and rejects empty or malformed comments", () => {
+    const valid = parseMessage({
+      type: MessageType.SaveComments,
+      origin: "http://localhost:3000",
+      pageUrl: "http://localhost:3000/dashboard",
+      comments: [
+        {
+          id: "c1",
+          text: "Increase button padding",
+          locations: [{ file: "src/CounterCard.tsx", line: 17, column: 7, endLine: 19, endColumn: 16 }],
+        },
+        {
+          id: "c2",
+          text: "General layout note",
+          locations: [],
+        },
+      ],
+    });
+    expect(valid.ok).toBe(true);
+    if (valid.ok && valid.message.type === MessageType.SaveComments) {
+      expect(valid.message.comments).toHaveLength(2);
+      expect(valid.message.comments[0].locations[0].endLine).toBe(19);
+    }
+
+    expect(parseMessage({ type: MessageType.SaveComments, comments: [] }).ok).toBe(false);
+    expect(
+      parseMessage({
+        type: MessageType.SaveComments,
+        comments: [{ id: "c1", text: "   ", locations: [] }],
+      }).ok,
+    ).toBe(false);
+    expect(
+      parseMessage({
+        type: MessageType.SaveComments,
+        comments: [{ id: "c1", text: "ok", locations: [{ file: "a.tsx", line: 0 }] }],
+      }).ok,
+    ).toBe(false);
+  });
 });

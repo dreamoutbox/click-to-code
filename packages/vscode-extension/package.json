@@ -79,6 +79,11 @@
           "default": "",
           "description": "VS Code command ID to run after highlighting code (e.g. antigravity.insertSnippet)."
         },
+        "clickToCode.autoSendCommentsToChat": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically send saved Chrome comments to AI chat when received."
+        },
         "clickToCode.roots": {
           "type": "array",
           "default": [],

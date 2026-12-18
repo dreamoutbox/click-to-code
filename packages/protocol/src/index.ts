@@ -1,4 +1,5 @@
 export type { AckMessage } from "./ack-message.js";
+export type { CommentEntry } from "./comment-entry.js";
 export { ErrorCode } from "./error-code.js";
 export type { ErrorMessage } from "./error-message.js";
 export type { PingMessage, PongMessage } from "./heartbeat-message.js";
@@ -9,6 +10,7 @@ export {
   type ProtocolMessage,
 } from "./parse-message.js";
 export type { RevealMessage } from "./reveal-message.js";
+export type { SaveCommentsMessage } from "./save-comments-message.js";
 export {
   formatSourceLocation,
   isPositiveInteger,

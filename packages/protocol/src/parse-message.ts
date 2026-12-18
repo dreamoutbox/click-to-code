@@ -1,16 +1,19 @@
 import { AckMessage } from "./ack-message.js";
+import type { CommentEntry } from "./comment-entry.js";
 import { ErrorCode } from "./error-code.js";
 import { ErrorMessage } from "./error-message.js";
 import { PingMessage, PongMessage } from "./heartbeat-message.js";
 import { MessageType } from "./message-type.js";
 import { RevealMessage } from "./reveal-message.js";
-import { isPositiveInteger } from "./source-location.js";
+import type { SaveCommentsMessage } from "./save-comments-message.js";
+import { isPositiveInteger, type SourceLocation } from "./source-location.js";
 
 /**
  * Union of all valid wire messages defined by the protocol.
  */
 export type ProtocolMessage =
   | RevealMessage
+  | SaveCommentsMessage
   | AckMessage
   | ErrorMessage
   | PingMessage
@@ -48,16 +51,22 @@ function validateOptionalPositiveInt(
 }
 
 /**
- * Validates a raw object with `type === MessageType.Reveal`.
+ * Validates a SourceLocation object embedded inside a wire payload.
  *
- * @param record - Untrusted object parsed from JSON.
- * @returns ParseMessageResult with a typed RevealMessage or validation error.
+ * @param candidate - Untrusted value expected to be a SourceLocation object.
+ * @returns Normalized SourceLocation or an error string.
  */
-function parseRevealMessage(record: Record<string, unknown>): ParseMessageResult {
+function parseLocationRecord(
+  candidate: unknown,
+): { ok: true; location: SourceLocation } | { ok: false; error: string } {
+  if (candidate === null || typeof candidate !== "object" || Array.isArray(candidate)) {
+    return { ok: false, error: "Location entry must be an object" };
+  }
+
+  const record = candidate as Record<string, unknown>;
   if (typeof record.file !== "string" || record.file.trim().length === 0) {
     return { ok: false, error: 'Field "file" must be a non-empty string' };
   }
-
   if (!isPositiveInteger(record.line)) {
     return { ok: false, error: 'Field "line" must be a positive integer' };
   }
@@ -75,6 +84,35 @@ function parseRevealMessage(record: Record<string, unknown>): ParseMessageResult
     return { ok: false, error: 'Field "endLine" cannot be less than "line"' };
   }
 
+  const location: SourceLocation = {
+    file: record.file.trim(),
+    line: record.line,
+  };
+  if (record.column !== undefined) {
+    location.column = record.column as number;
+  }
+  if (endLine !== undefined) {
+    location.endLine = endLine;
+  }
+  if (record.endColumn !== undefined) {
+    location.endColumn = record.endColumn as number;
+  }
+
+  return { ok: true, location };
+}
+
+/**
+ * Validates a raw object with `type === MessageType.Reveal`.
+ *
+ * @param record - Untrusted object parsed from JSON.
+ * @returns ParseMessageResult with a typed RevealMessage or validation error.
+ */
+function parseRevealMessage(record: Record<string, unknown>): ParseMessageResult {
+  const locResult = parseLocationRecord(record);
+  if (!locResult.ok) {
+    return locResult;
+  }
+
   if (
     record.origin !== undefined &&
     (typeof record.origin !== "string" || record.origin.trim().length === 0)
@@ -84,21 +122,102 @@ function parseRevealMessage(record: Record<string, unknown>): ParseMessageResult
 
   const message: RevealMessage = {
     type: MessageType.Reveal,
-    file: record.file.trim(),
-    line: record.line,
+    ...locResult.location,
   };
 
-  if (record.column !== undefined) {
-    message.column = record.column as number;
-  }
-  if (endLine !== undefined) {
-    message.endLine = endLine;
-  }
-  if (record.endColumn !== undefined) {
-    message.endColumn = record.endColumn as number;
-  }
   if (typeof record.origin === "string") {
     message.origin = record.origin.trim();
+  }
+
+  return { ok: true, message };
+}
+
+/**
+ * Validates a single comment object inside a `SaveCommentsMessage`.
+ *
+ * @param raw - Untrusted comment object.
+ * @returns Normalized CommentEntry or validation error.
+ */
+function parseCommentEntry(
+  raw: unknown,
+): { ok: true; entry: CommentEntry } | { ok: false; error: string } {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Comment entry must be an object" };
+  }
+
+  const record = raw as Record<string, unknown>;
+  if (typeof record.id !== "string" || record.id.trim().length === 0) {
+    return { ok: false, error: 'Comment "id" must be a non-empty string' };
+  }
+  if (typeof record.text !== "string" || record.text.trim().length === 0) {
+    return { ok: false, error: 'Comment "text" must be a non-empty string' };
+  }
+  if (!Array.isArray(record.locations)) {
+    return { ok: false, error: 'Comment "locations" must be an array' };
+  }
+
+  const locations: SourceLocation[] = [];
+  for (const item of record.locations) {
+    const parsed = parseLocationRecord(item);
+    if (!parsed.ok) {
+      return parsed;
+    }
+    locations.push(parsed.location);
+  }
+
+  return {
+    ok: true,
+    entry: {
+      id: record.id.trim(),
+      text: record.text.trim(),
+      locations,
+    },
+  };
+}
+
+/**
+ * Validates a raw object with `type === MessageType.SaveComments`.
+ *
+ * @param record - Untrusted object parsed from JSON.
+ * @returns ParseMessageResult with a typed SaveCommentsMessage or validation error.
+ */
+function parseSaveCommentsMessage(record: Record<string, unknown>): ParseMessageResult {
+  if (!Array.isArray(record.comments) || record.comments.length === 0) {
+    return { ok: false, error: 'Field "comments" must be a non-empty array' };
+  }
+
+  if (
+    record.origin !== undefined &&
+    (typeof record.origin !== "string" || record.origin.trim().length === 0)
+  ) {
+    return { ok: false, error: 'Field "origin" must be a non-empty string when present' };
+  }
+
+  if (
+    record.pageUrl !== undefined &&
+    (typeof record.pageUrl !== "string" || record.pageUrl.trim().length === 0)
+  ) {
+    return { ok: false, error: 'Field "pageUrl" must be a non-empty string when present' };
+  }
+
+  const comments: CommentEntry[] = [];
+  for (const item of record.comments) {
+    const parsed = parseCommentEntry(item);
+    if (!parsed.ok) {
+      return parsed;
+    }
+    comments.push(parsed.entry);
+  }
+
+  const message: SaveCommentsMessage = {
+    type: MessageType.SaveComments,
+    comments,
+  };
+  if (typeof record.origin === "string") {
+    message.origin = record.origin.trim();
+  }
+  if (typeof record.pageUrl === "string") {
+    message.pageUrl = record.pageUrl.trim();
   }
 
   return { ok: true, message };
@@ -172,6 +291,8 @@ export function parseMessage(raw: unknown): ParseMessageResult {
   switch (record.type) {
     case MessageType.Reveal:
       return parseRevealMessage(record);
+    case MessageType.SaveComments:
+      return parseSaveCommentsMessage(record);
     case MessageType.Ack:
       return parseAckMessage(record);
     case MessageType.Error:

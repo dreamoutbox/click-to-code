@@ -1,4 +1,9 @@
-import { ErrorCode, MessageType, type SourceLocation } from "@click-to-code/protocol";
+import {
+  ErrorCode,
+  MessageType,
+  type CommentEntry,
+  type SourceLocation,
+} from "@click-to-code/protocol";
 import { ConnectionState } from "./connection-state.js";
 import { ExtensionMessageType } from "./extension-message-type.js";
 import {
@@ -109,7 +114,8 @@ async function notifyTabError(tabId: number, error: string): Promise<void> {
   }
 }
 
-async function togglePickerInActiveTab(
+async function dispatchToolToActiveTab(
+  messageType: ExtensionMessageType.TogglePicker | ExtensionMessageType.OpenCommentMode,
   senderTab?: chrome.tabs.Tab,
   showErrorInTab = false,
 ): Promise<{ ok: boolean; active?: boolean; error?: string }> {
@@ -130,7 +136,7 @@ async function togglePickerInActiveTab(
   }
 
   if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-    return { ok: false, error: "Picker only works on http:// or https:// pages" };
+    return { ok: false, error: "Click to Code only works on http:// or https:// pages" };
   }
 
   const settings = await loadSettings();
@@ -153,7 +159,7 @@ async function togglePickerInActiveTab(
 
   try {
     const response = (await chrome.tabs.sendMessage(tab.id, {
-      type: ExtensionMessageType.TogglePicker,
+      type: messageType,
     })) as { active?: boolean } | undefined;
     return { ok: true, active: Boolean(response?.active) };
   } catch {
@@ -182,7 +188,7 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.commands.onCommand.addListener((command) => {
   if (command === TOGGLE_PICKER_COMMAND) {
-    void togglePickerInActiveTab(undefined, true);
+    void dispatchToolToActiveTab(ExtensionMessageType.TogglePicker, undefined, true);
   }
 });
 
@@ -227,9 +233,46 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true;
     }
     case ExtensionMessageType.TogglePicker: {
-      void togglePickerInActiveTab(sender.tab, false).then((result) => {
-        sendResponse(result);
-      });
+      void dispatchToolToActiveTab(ExtensionMessageType.TogglePicker, sender.tab, false).then(
+        (result) => {
+          sendResponse(result);
+        },
+      );
+      return true;
+    }
+    case ExtensionMessageType.OpenCommentMode: {
+      void dispatchToolToActiveTab(ExtensionMessageType.OpenCommentMode, sender.tab, false).then(
+        (result) => {
+          sendResponse(result);
+        },
+      );
+      return true;
+    }
+    case ExtensionMessageType.SaveComments: {
+      const comments = message.comments as CommentEntry[] | undefined;
+      const origin = typeof message.origin === "string" ? message.origin : undefined;
+      const pageUrl = typeof message.pageUrl === "string" ? message.pageUrl : undefined;
+      if (!Array.isArray(comments) || comments.length === 0) {
+        sendResponse({
+          ok: false,
+          code: ErrorCode.InvalidMessage,
+          message: "No comments to save",
+        });
+        return false;
+      }
+
+      void ensureConnectedAndWait()
+        .then(() =>
+          wsClient.sendSaveComments({
+            type: MessageType.SaveComments,
+            comments,
+            origin,
+            pageUrl,
+          }),
+        )
+        .then((result) => {
+          sendResponse(result);
+        });
       return true;
     }
     case ExtensionMessageType.ElementPicked: {

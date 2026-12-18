@@ -7,8 +7,10 @@ export enum ExtensionMessageType {
   UpdateSettings = "updateSettings",
   Reconnect = "reconnect",
   TogglePicker = "togglePicker",
+  OpenCommentMode = "openCommentMode",
   SetPickerActive = "setPickerActive",
   ElementPicked = "elementPicked",
+  SaveComments = "saveComments",
   StateChanged = "stateChanged",
   ShowToast = "showToast",
 }
