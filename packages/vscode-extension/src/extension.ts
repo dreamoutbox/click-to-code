@@ -20,6 +20,7 @@ import { ControlPanelViewProvider } from "./control-panel-view.js";
 import { findElementInRoots } from "./element-source-finder.js";
 import { generateAuthToken, validateServerConfig } from "./network-config.js";
 import { detectOriginPatternForDir } from "./port-detector.js";
+import { discoverFrontendProjects } from "./project-discoverer.js";
 import {
   buildEffectiveRoots,
   normalizeProjectRoots,
@@ -34,6 +35,7 @@ import { ServerStatusBar } from "./status-bar.js";
 const CONFIG_SECTION = "clickToCode";
 const RESTART_COMMAND = "clickToCode.restartServer";
 const ADD_PROJECT_ROOT_COMMAND = "clickToCode.addProjectRoot";
+const DISCOVER_PROJECTS_COMMAND = "clickToCode.discoverProjects";
 const COMMENTS_STATE_KEY = "clickToCode.savedCommentsText";
 const COMMENTS_FILE_NAME = "click-to-code-comments.md";
 const DEFAULT_HOST = "127.0.0.1";
@@ -51,6 +53,7 @@ interface ExtensionSettings {
   autoAddToChat: boolean;
   aiChatCommand: string;
   autoSendCommentsToChat: boolean;
+  autoDiscoverProjects: boolean;
 }
 
 /**
@@ -137,6 +140,7 @@ function readSettings(): ExtensionSettings {
     autoAddToChat: config.get<boolean>("autoAddToChat", false),
     aiChatCommand: config.get<string>("aiChatCommand", ""),
     autoSendCommentsToChat: config.get<boolean>("autoSendCommentsToChat", false),
+    autoDiscoverProjects: config.get<boolean>("autoDiscoverProjects", true),
   };
 }
 
@@ -430,6 +434,79 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   };
 
+  /**
+   * Scans open workspace folders for frontend package.json projects and adds
+   * any newly discovered ones to Project Roots with `enabled: true`.
+   *
+   * @param silent - When true (e.g. startup scan), suppress info notifications.
+   */
+  const runDiscoverFrontendProjects = async (silent: boolean): Promise<void> => {
+    const folders = getWorkspaceFolders();
+    if (folders.length === 0) {
+      if (!silent) {
+        void vscode.window.showWarningMessage(
+          "Click to Code: open a workspace folder to auto-discover frontend projects.",
+        );
+      }
+      return;
+    }
+
+    const discovered = discoverFrontendProjects(folders);
+    if (discovered.length === 0) {
+      if (!silent) {
+        void vscode.window.showInformationMessage(
+          "Click to Code: no frontend projects found in workspace.",
+        );
+      }
+      return;
+    }
+
+    const current = readSettings().roots;
+    const existingAbsPaths = new Set<string>();
+    for (const root of current) {
+      const abs = resolveRootAbsolutePath(root.path, folders[0]);
+      if (abs !== null) {
+        existingAbsPaths.add(resolve(abs));
+      }
+    }
+
+    const added: ProjectRoot[] = [];
+    for (const project of discovered) {
+      const normalizedAbs = resolve(project.absolutePath);
+      if (existingAbsPaths.has(normalizedAbs)) {
+        continue;
+      }
+      existingAbsPaths.add(normalizedAbs);
+      added.push({
+        id: randomUUID(),
+        name: project.name,
+        path: toStoredRootPath(normalizedAbs, folders[0]),
+        originPattern: project.originPattern,
+        enabled: true,
+      });
+    }
+
+    if (added.length > 0) {
+      await saveRoots([...current, ...added]);
+      for (const listener of stateListeners) {
+        listener();
+      }
+    }
+
+    if (!silent) {
+      if (added.length > 0) {
+        const names = added.map((item) => item.name).join(", ");
+        void vscode.window.showInformationMessage(
+          `Click to Code: added ${added.length} frontend project${added.length === 1 ? "" : "s"} (${names}).`,
+        );
+      } else {
+        void vscode.window.showInformationMessage(
+          `Click to Code: all ${discovered.length} discovered frontend project${discovered.length === 1 ? "" : "s"} are already in Project Roots.`,
+        );
+      }
+    }
+  };
+
   const panelProvider = new ControlPanelViewProvider({
     getState: () => {
       const settings = readSettings();
@@ -443,6 +520,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         autoSendCommentsToChat: settings.autoSendCommentsToChat,
         commentsText: savedCommentsText,
         commentsRevision,
+        autoDiscoverProjects: settings.autoDiscoverProjects,
         roots: settings.roots,
         snapshot: server.getSnapshot(),
       };
@@ -567,6 +645,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const updated = current.map((root) => (root.id === id ? { ...root, enabled } : root));
       await saveRoots(updated);
     },
+    onDiscoverProjects: async () => {
+      await runDiscoverFrontendProjects(false);
+    },
+    onUpdateAutoDiscover: async (enabled: boolean) => {
+      const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
+      await config.update("autoDiscoverProjects", enabled, vscode.ConfigurationTarget.Global);
+      if (enabled) {
+        await runDiscoverFrontendProjects(true);
+      }
+    },
   });
   stateListeners.push(() => panelProvider.postState());
 
@@ -663,12 +751,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
   );
 
+  const discoverProjectsDisposable = vscode.commands.registerCommand(
+    DISCOVER_PROJECTS_COMMAND,
+    async () => {
+      await runDiscoverFrontendProjects(false);
+    },
+  );
+
   const configChangeDisposable = vscode.workspace.onDidChangeConfiguration((event) => {
     if (
       event.affectsConfiguration(`${CONFIG_SECTION}.roots`) ||
       event.affectsConfiguration(`${CONFIG_SECTION}.autoAddToChat`) ||
       event.affectsConfiguration(`${CONFIG_SECTION}.aiChatCommand`) ||
-      event.affectsConfiguration(`${CONFIG_SECTION}.autoSendCommentsToChat`)
+      event.affectsConfiguration(`${CONFIG_SECTION}.autoSendCommentsToChat`) ||
+      event.affectsConfiguration(`${CONFIG_SECTION}.autoDiscoverProjects`)
     ) {
       panelProvider.postState();
     }
@@ -690,6 +786,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     panelDisposable,
     restartDisposable,
     addProjectRootDisposable,
+    discoverProjectsDisposable,
     configChangeDisposable,
     {
       dispose: () => {
@@ -699,6 +796,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 
   statusBar.update(server.getSnapshot());
+  if (readSettings().autoDiscoverProjects) {
+    await runDiscoverFrontendProjects(true);
+  }
   await startFromConfig();
 }
 

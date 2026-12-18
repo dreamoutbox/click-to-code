@@ -19,6 +19,7 @@ export interface ControlPanelState {
   autoSendCommentsToChat: boolean;
   commentsText: string;
   commentsRevision: number;
+  autoDiscoverProjects: boolean;
   roots: ProjectRoot[];
   snapshot: ServerSnapshot;
   validationError?: string;
@@ -47,6 +48,8 @@ export interface ControlPanelHandlers {
     originPattern: string,
   ) => Promise<void>;
   onToggleRoot: (id: string, enabled: boolean) => Promise<void>;
+  onDiscoverProjects: () => Promise<void>;
+  onUpdateAutoDiscover: (enabled: boolean) => Promise<void>;
   onUpdateAiChat: (autoAddToChat: boolean, aiChatCommand: string) => Promise<void>;
   onSearchCommands: (query: string) => Promise<CommandSuggestion[]>;
   onUpdateCommentsText: (text: string) => Promise<void>;
@@ -71,6 +74,7 @@ interface IncomingPanelMessage {
   query?: string;
   commentsText?: string;
   autoSendCommentsToChat?: boolean;
+  autoDiscoverProjects?: boolean;
 }
 
 /**
@@ -253,6 +257,14 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
           this.postState();
         }
         break;
+      case PanelMessageType.DiscoverProjects:
+        await this.handlers.onDiscoverProjects();
+        this.postState();
+        break;
+      case PanelMessageType.UpdateAutoDiscover:
+        await this.handlers.onUpdateAutoDiscover(Boolean(message.autoDiscoverProjects));
+        this.postState();
+        break;
       default:
         break;
     }
@@ -289,7 +301,13 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 6px;
       margin-bottom: 8px;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
     }
     .section-title {
       font-size: 11px;
@@ -600,7 +618,14 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
   <div class="section">
     <div class="section-header">
       <h3 class="section-title">Project Roots</h3>
-      <button id="addRootBtn" class="compact" type="button">+ Add Folder</button>
+      <div class="header-actions">
+        <button id="discoverProjectsBtn" class="compact secondary" type="button">Discover</button>
+        <button id="addRootBtn" class="compact" type="button">+ Add Folder</button>
+      </div>
+    </div>
+    <div class="checkbox-row">
+      <input id="autoDiscoverCheckbox" type="checkbox" checked />
+      <label for="autoDiscoverCheckbox">Auto discover frontend projects</label>
     </div>
     <div class="hint">
       Map multiple frontends (e.g. ./frontend, ./admin-dashboard) using optional origin patterns like localhost:3000. When empty, open workspace folders are used.
@@ -625,6 +650,7 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
     const commandDropdown = document.getElementById("commandDropdown");
     const autoSendCommentsCheckbox = document.getElementById("autoSendCommentsCheckbox");
     const commentsTextarea = document.getElementById("commentsTextarea");
+    const autoDiscoverCheckbox = document.getElementById("autoDiscoverCheckbox");
     const rootsList = document.getElementById("rootsList");
 
     let currentSuggestions = [];
@@ -859,6 +885,17 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       vscode.postMessage({ type: MSG.AddRoot });
     });
 
+    document.getElementById("discoverProjectsBtn").addEventListener("click", () => {
+      vscode.postMessage({ type: MSG.DiscoverProjects });
+    });
+
+    autoDiscoverCheckbox.addEventListener("change", () => {
+      vscode.postMessage({
+        type: MSG.UpdateAutoDiscover,
+        autoDiscoverProjects: autoDiscoverCheckbox.checked,
+      });
+    });
+
     function renderRoots(roots) {
       rootsList.innerHTML = "";
       lastRenderedRootIds = (roots || []).map((r) => r.id).join(",");
@@ -996,6 +1033,7 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
         aiChatCommandInput.value = state.aiChatCommand || "";
       }
       autoSendCommentsCheckbox.checked = Boolean(state.autoSendCommentsToChat);
+      autoDiscoverCheckbox.checked = state.autoDiscoverProjects !== false;
       if (
         state.commentsRevision !== lastCommentsRevision ||
         document.activeElement !== commentsTextarea

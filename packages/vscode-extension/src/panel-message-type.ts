@@ -14,6 +14,8 @@ export enum PanelMessageType {
   RemoveRoot = "removeRoot",
   UpdateRoot = "updateRoot",
   ToggleRoot = "toggleRoot",
+  DiscoverProjects = "discoverProjects",
+  UpdateAutoDiscover = "updateAutoDiscover",
   UpdateAiChat = "updateAiChat",
   SearchCommands = "searchCommands",
   CommandSuggestions = "commandSuggestions",

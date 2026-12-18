@@ -44,6 +44,10 @@
       {
         "command": "clickToCode.addProjectRoot",
         "title": "Add to Click to Code Project Roots"
+      },
+      {
+        "command": "clickToCode.discoverProjects",
+        "title": "Click to Code: Auto Discover Frontend Projects"
       }
     ],
     "menus": {
@@ -96,6 +100,11 @@
           "type": "boolean",
           "default": false,
           "description": "Automatically send saved Chrome comments to AI chat when received."
+        },
+        "clickToCode.autoDiscoverProjects": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically scan workspace package.json files on startup to discover frontend projects and add them to Project Roots."
         },
         "clickToCode.roots": {
           "type": "array",

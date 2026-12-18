@@ -2,6 +2,10 @@
 
 Click any UI element in your browser during local development to open and highlight its matching source code in VS Code.
 
+![web-select-element](readme-images/web-select-element.png)
+
+![web-comment](readme-images/web-comment.png)
+
 ## Architecture
 
 ```text
