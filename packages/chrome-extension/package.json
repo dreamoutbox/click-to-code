@@ -6,10 +6,13 @@
   "dependencies": {
     "@click-to-code/protocol": "workspace:*"
   },
+  "devDependencies": {
+    "@types/chrome": "^0.0.310"
+  },
   "scripts": {
-    "build": "vite build",
+    "build": "node build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "dev": "vite build --watch"
+    "dev": "node build.mjs --watch"
   }
 }

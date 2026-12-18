@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Click to Code",
+  "version": "0.1.0",
+  "description": "Click any UI element in your dev app to jump straight to its source code in VS Code.",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "alarms"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Click to Code"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "commands": {
+    "toggle-picker": {
+      "suggested_key": {
+        "default": "Alt+Shift+C",
+        "mac": "Alt+Shift+C"
+      },
+      "description": "Toggle Click to Code element picker"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

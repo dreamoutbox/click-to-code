@@ -74,13 +74,13 @@ Page (dev build) --data-attr / framework debug info--> Chrome content script
   - [x] Unit tests: two roots with same relative file, origin match, absolute path, ambiguity, traversal (`../`) rejection
 - Done when: with two roots and two origins configured, a reveal message from each origin opens the file in its own root.
 
-### Phase 6: Chrome extension - picker and transport [STATUS: TODO]
+### Phase 6: Chrome extension - picker and transport [STATUS: DONE]
 - Goal: Pick an element in the page and send its raw info to VS Code.
 - Tasks:
-  - [ ] MV3 manifest (content script, service worker, action, minimal permissions)
-  - [ ] Toggle picker mode (toolbar button + shortcut); hover overlay; click captures element (prevent page default)
-  - [ ] Content script -> service worker messaging; worker maintains WebSocket with reconnect
-  - [ ] Popup/badge showing connection state; settings for server address (non-localhost) and token; include page origin in every message
+  - [x] MV3 manifest (content script, service worker, action, minimal permissions)
+  - [x] Toggle picker mode (toolbar button + shortcut); hover overlay; click captures element (prevent page default)
+  - [x] Content script -> service worker messaging; worker maintains WebSocket with reconnect
+  - [x] Popup/badge showing connection state; settings for server address (non-localhost) and token; include page origin in every message
 - Done when: clicking an element with a hardcoded `data-source` attribute on a test page highlights the right code in VS Code.
 
 ### Phase 7: Source resolution - data attribute and React/Vue [STATUS: TODO]
