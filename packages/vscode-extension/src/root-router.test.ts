@@ -61,12 +61,27 @@ describe("root-router", () => {
     rmSync(tempBase, { recursive: true, force: true });
   });
 
-  it("matches origin patterns with or without scheme and wildcards", () => {
+  it("matches origin patterns with or without scheme, wildcards, commas, and loopback aliases", () => {
     expect(matchesOriginPattern("http://localhost:3000", "localhost:3000")).toBe(true);
     expect(matchesOriginPattern("https://localhost:3000/", "localhost:3000")).toBe(true);
+    expect(matchesOriginPattern("http://127.0.0.1:3000", "localhost:3000")).toBe(true);
+    expect(matchesOriginPattern("http://[::1]:3000", "localhost:3000")).toBe(true);
+    expect(matchesOriginPattern("http://localhost:5173", "localhost:3000, localhost:5173")).toBe(true);
     expect(matchesOriginPattern("http://localhost:3001", "http://localhost:3001")).toBe(true);
     expect(matchesOriginPattern("https://localhost:3001", "http://localhost:3001")).toBe(false);
     expect(matchesOriginPattern("http://app.dev.local:5173", "*.dev.local:5173")).toBe(true);
+  });
+
+  it("prefers unpinned roots over roots pinned to a different origin port", () => {
+    const mixedRoots = roots.map((root) =>
+      root.id === "r1" ? { ...root, originPattern: undefined } : root,
+    );
+    const result = routeRevealRequest("src/App.tsx", "http://localhost:3000", mixedRoots);
+    expect(result.outcome).toBe(RouteOutcome.Resolved);
+    if (result.outcome === RouteOutcome.Resolved) {
+      expect(result.filePath).toBe(frontendApp);
+      expect(result.root.name).toBe("Frontend");
+    }
   });
 
   it("routes identical relative paths to the matching origin root", () => {

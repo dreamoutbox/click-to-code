@@ -22,7 +22,7 @@ import {
   type ProjectRoot,
 } from "./project-root.js";
 import { RevealServer, type RevealHandlerResult } from "./reveal-server.js";
-import { routeRevealRequest } from "./root-router.js";
+import { extractOriginHostPort, routeRevealRequest } from "./root-router.js";
 import { RouteOutcome } from "./route-outcome.js";
 import { ServerStatusBar } from "./status-bar.js";
 
@@ -302,15 +302,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (route.outcome === RouteOutcome.Resolved) {
         targetFilePath = route.filePath;
       } else {
+        const hostPort = message.origin ? extractOriginHostPort(message.origin) : "";
+        const originHint = hostPort ? ` (from ${hostPort})` : "";
         const picked = await vscode.window.showQuickPick(
           route.candidates.map((candidate) => ({
             label: candidate.root.name,
             description: candidate.root.path,
-            detail: candidate.filePath,
+            detail:
+              hostPort && !candidate.root.originPattern
+                ? `${candidate.filePath} — will remember ${hostPort} for this root`
+                : candidate.filePath,
             filePath: candidate.filePath,
+            rootId: candidate.root.id,
+            rootName: candidate.root.name,
+            hasOriginPattern: Boolean(candidate.root.originPattern),
           })),
           {
-            placeHolder: `Multiple project roots contain "${message.file}". Choose one to open:`,
+            placeHolder: `Multiple project roots contain "${message.file}"${originHint}. Choose one to open:`,
           },
         );
         if (!picked) {
@@ -321,6 +329,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           };
         }
         targetFilePath = picked.filePath;
+
+        // Auto-bind the webpage's host:port to the chosen root when it had no origin pattern yet.
+        if (hostPort && !picked.hasOriginPattern && settings.roots.length > 0) {
+          const updatedRoots = settings.roots.map((root) =>
+            root.id === picked.rootId ? { ...root, originPattern: hostPort } : root,
+          );
+          await saveRoots(updatedRoots);
+          void vscode.window.showInformationMessage(
+            `Click to Code: linked ${hostPort} to "${picked.rootName}".`,
+          );
+        }
       }
 
       await highlighter.revealAndHighlight(

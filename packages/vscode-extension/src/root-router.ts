@@ -21,6 +21,8 @@ export type RouteResult =
   | { outcome: RouteOutcome.Ambiguous; candidates: RouteCandidate[] }
   | { outcome: RouteOutcome.Error; code: ErrorCode; message: string };
 
+const LOOPBACK_HOST_REGEX = /^(localhost|127\.0\.0\.1|\[::1\]|::1)(?=:\d+$|$)/i;
+
 /**
  * Canonicalizes an existing file path to resolve symlinks cleanly.
  *
@@ -49,13 +51,14 @@ function compileWildcardPattern(pattern: string): RegExp {
 }
 
 /**
- * Strips protocol and trailing slashes from an origin string when comparing
- * against host:port patterns.
+ * Extracts `host:port` (or `host`) from a browser origin string such as `http://localhost:3000`.
  *
  * @param raw - Origin or pattern string.
- * @returns Lowercased normalized string.
+ * @returns Lowercased host[:port] string without scheme or trailing slashes.
+ * @example
+ * extractOriginHostPort("http://localhost:3002/"); // "localhost:3002"
  */
-function stripScheme(raw: string): string {
+export function extractOriginHostPort(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
@@ -64,26 +67,77 @@ function stripScheme(raw: string): string {
 }
 
 /**
- * Checks whether a browser page origin matches a root's configured origin pattern.
- * Supports full origins (`http://localhost:3000`), host:port (`localhost:3000`),
- * and `*` wildcards (`*.dev.local:3000`).
+ * Normalizes loopback hostnames (`127.0.0.1`, `[::1]`, `localhost`) to a single
+ * canonical token so `localhost:3002` matches `127.0.0.1:3002` seamlessly.
  *
- * @param origin - Page origin sent by the Chrome extension.
- * @param pattern - Root's configured originPattern.
- * @returns True when the origin matches the pattern.
- * @example
- * matchesOriginPattern("http://localhost:3000", "localhost:3000"); // true
+ * @param hostPort - Lowercased `host[:port]` string (without scheme).
+ * @returns Canonicalized `host[:port]` string.
  */
-export function matchesOriginPattern(origin: string, pattern: string): boolean {
-  const trimmedOrigin = origin.trim().toLowerCase().replace(/\/+$/, "");
-  const trimmedPattern = pattern.trim().toLowerCase().replace(/\/+$/, "");
-  if (trimmedOrigin.length === 0 || trimmedPattern.length === 0) {
+function normalizeLoopbackHostPort(hostPort: string): string {
+  return hostPort.replace(LOOPBACK_HOST_REGEX, "localhost");
+}
+
+/**
+ * Matches a single normalized origin pattern against a browser origin.
+ *
+ * @param trimmedOrigin - Lowercased origin without trailing slash.
+ * @param singlePattern - Single lowercased pattern without trailing slash.
+ * @returns True when the origin matches the pattern.
+ */
+function matchesSinglePattern(trimmedOrigin: string, singlePattern: string): boolean {
+  if (trimmedOrigin.length === 0 || singlePattern.length === 0) {
     return false;
   }
 
-  const patternHasScheme = /^https?:\/\//.test(trimmedPattern);
-  const target = patternHasScheme ? trimmedOrigin : stripScheme(trimmedOrigin);
-  return compileWildcardPattern(trimmedPattern).test(target);
+  const patternHasScheme = /^https?:\/\//.test(singlePattern);
+  if (patternHasScheme) {
+    if (compileWildcardPattern(singlePattern).test(trimmedOrigin)) {
+      return true;
+    }
+    const originScheme = /^https?:\/\//.exec(trimmedOrigin)?.[0] ?? "";
+    const patternScheme = /^https?:\/\//.exec(singlePattern)?.[0] ?? "";
+    if (originScheme !== patternScheme) {
+      return false;
+    }
+    const canonicalOrigin = normalizeLoopbackHostPort(extractOriginHostPort(trimmedOrigin));
+    const canonicalPattern = normalizeLoopbackHostPort(extractOriginHostPort(singlePattern));
+    return compileWildcardPattern(canonicalPattern).test(canonicalOrigin);
+  }
+
+  const originHostPort = extractOriginHostPort(trimmedOrigin);
+  if (compileWildcardPattern(singlePattern).test(originHostPort)) {
+    return true;
+  }
+
+  return compileWildcardPattern(normalizeLoopbackHostPort(singlePattern)).test(
+    normalizeLoopbackHostPort(originHostPort),
+  );
+}
+
+/**
+ * Checks whether a browser page origin matches a root's configured origin pattern.
+ * Supports full origins (`http://localhost:3000`), host:port (`localhost:3000`),
+ * comma-separated patterns (`localhost:3000, localhost:5173`), `*` wildcards,
+ * and treats `localhost`, `127.0.0.1`, and `[::1]` as equivalent loopback hosts.
+ *
+ * @param origin - Page origin sent by the Chrome extension.
+ * @param pattern - Root's configured originPattern.
+ * @returns True when the origin matches any pattern entry.
+ * @example
+ * matchesOriginPattern("http://127.0.0.1:3002", "localhost:3002"); // true
+ */
+export function matchesOriginPattern(origin: string, pattern: string): boolean {
+  const trimmedOrigin = origin.trim().toLowerCase().replace(/\/+$/, "");
+  if (trimmedOrigin.length === 0) {
+    return false;
+  }
+
+  const patterns = pattern
+    .split(",")
+    .map((item) => item.trim().toLowerCase().replace(/\/+$/, ""))
+    .filter((item) => item.length > 0);
+
+  return patterns.some((single) => matchesSinglePattern(trimmedOrigin, single));
 }
 
 /**
@@ -177,9 +231,10 @@ function resolveWithinRoots(
 
 /**
  * Routes a reveal request to the right project root using the ordered rules:
- * 1. Match browser page `origin` against configured root `originPattern`.
- * 2. Absolute file path contained in an active root.
- * 3. Relative path matching exactly one active root.
+ * 1. Match browser page `origin` (host:port) against configured root `originPattern`.
+ * 2. When `origin` is known and no pattern matched, prefer unpinned roots
+ *    (roots without an `originPattern`) before falling back to roots pinned to other ports.
+ * 3. Absolute file path contained in an active root, or relative path in a unique root.
  * 4. Multiple matches return `RouteOutcome.Ambiguous` for caller disambiguation.
  *
  * @param requestedPath - File path sent from the browser extension.
@@ -212,8 +267,10 @@ export function routeRevealRequest(
     };
   }
 
-  // Rule 1: Origin pattern match takes precedence when origin is provided.
-  if (origin !== undefined && origin.trim().length > 0) {
+  const hasOrigin = origin !== undefined && origin.trim().length > 0;
+
+  // Rule 1: Explicit host:port origin pattern match takes highest precedence.
+  if (hasOrigin) {
     const originMatched = activeRoots.filter(
       (root) =>
         root.originPattern !== undefined && matchesOriginPattern(origin, root.originPattern),
@@ -221,8 +278,21 @@ export function routeRevealRequest(
     if (originMatched.length > 0) {
       return resolveWithinRoots(cleanedPath, originMatched);
     }
+
+    // Rule 2: If no pattern matched this origin, prefer unpinned roots so roots
+    // explicitly bound to other ports (e.g. localhost:3002) do not cause ambiguity.
+    const unpinnedRoots = activeRoots.filter((root) => !root.originPattern);
+    if (unpinnedRoots.length > 0 && !isAbsolute(cleanedPath)) {
+      const unpinnedResult = resolveWithinRoots(cleanedPath, unpinnedRoots);
+      if (
+        unpinnedResult.outcome === RouteOutcome.Resolved ||
+        unpinnedResult.outcome === RouteOutcome.Ambiguous
+      ) {
+        return unpinnedResult;
+      }
+    }
   }
 
-  // Rules 2, 3, and 4: Absolute containment or relative lookup across all active roots.
+  // Rules 3 and 4: Absolute containment or relative lookup across all active roots.
   return resolveWithinRoots(cleanedPath, activeRoots);
 }
