@@ -29,12 +29,12 @@ Page (dev build) --data-attr / framework debug info--> Chrome content script
   - [x] Test runner (vitest) wired for all packages
 - Done when: `scripts/build.sh` and `scripts/test.sh` pass on a clean checkout.
 
-### Phase 2: Protocol package [STATUS: TODO]
+### Phase 2: Protocol package [STATUS: DONE]
 - Goal: Typed, validated message contract shared by both sides.
 - Tasks:
-  - [ ] `MessageType` enum, `RevealMessage` type, parse/validate function
-  - [ ] Source location parser (`path:line:col` string -> object)
-  - [ ] Unit tests (valid, malformed, missing fields)
+  - [x] `MessageType` enum, `RevealMessage` type, parse/validate function
+  - [x] Source location parser (`path:line:col` string -> object)
+  - [x] Unit tests (valid, malformed, missing fields)
 - Done when: protocol tests pass; both extensions can import the package.
 
 ### Phase 3: VS Code extension - server and reveal [STATUS: TODO]
