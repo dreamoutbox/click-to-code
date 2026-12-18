@@ -20,13 +20,13 @@ Page (dev build) --data-attr / framework debug info--> Chrome content script
 
 ## Phases
 
-### Phase 1: Monorepo scaffold [STATUS: TODO]
+### Phase 1: Monorepo scaffold [STATUS: DONE]
 - Goal: Buildable, lint-clean pnpm workspace with three empty packages.
 - Tasks:
-  - [ ] `pnpm-workspace.yaml`, root `package.json`, shared `tsconfig.base.json`, `.gitignore`
-  - [ ] Scaffold packages (`protocol`, `chrome-extension` via Vite, `vscode-extension` via esbuild)
-  - [ ] Scripts in `scripts/`: `build.sh`, `test.sh`, `dev.sh`
-  - [ ] Test runner (vitest) wired for all packages
+  - [x] `pnpm-workspace.yaml`, root `package.json`, shared `tsconfig.base.json`, `.gitignore`
+  - [x] Scaffold packages (`protocol`, `chrome-extension` via Vite, `vscode-extension` via esbuild)
+  - [x] Scripts in `scripts/`: `build.sh`, `test.sh`, `dev.sh`
+  - [x] Test runner (vitest) wired for all packages
 - Done when: `scripts/build.sh` and `scripts/test.sh` pass on a clean checkout.
 
 ### Phase 2: Protocol package [STATUS: TODO]

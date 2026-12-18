@@ -1,0 +1,16 @@
+{
+  "name": "@click-to-code/vscode-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/extension.cjs",
+  "dependencies": {
+    "@click-to-code/protocol": "workspace:*"
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "dev": "node esbuild.mjs --watch"
+  }
+}
