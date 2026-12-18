@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
+import type { CommandSuggestion } from "./command-catalog.js";
 import { isLoopbackHost, validateServerConfig } from "./network-config.js";
 import { PanelMessageType } from "./panel-message-type.js";
 import type { ProjectRoot } from "./project-root.js";
@@ -13,6 +14,8 @@ export interface ControlPanelState {
   port: number;
   token: string;
   highlightDurationMs: number;
+  autoAddToChat: boolean;
+  aiChatCommand: string;
   roots: ProjectRoot[];
   snapshot: ServerSnapshot;
   validationError?: string;
@@ -34,8 +37,15 @@ export interface ControlPanelHandlers {
   onRegenerateToken: () => Promise<string>;
   onAddRoot: () => Promise<void>;
   onRemoveRoot: (id: string) => Promise<void>;
-  onUpdateRoot: (id: string, name: string, originPattern: string) => Promise<void>;
+  onUpdateRoot: (
+    id: string,
+    name: string,
+    path: string,
+    originPattern: string,
+  ) => Promise<void>;
   onToggleRoot: (id: string, enabled: boolean) => Promise<void>;
+  onUpdateAiChat: (autoAddToChat: boolean, aiChatCommand: string) => Promise<void>;
+  onSearchCommands: (query: string) => Promise<CommandSuggestion[]>;
 }
 
 interface IncomingPanelMessage {
@@ -46,8 +56,12 @@ interface IncomingPanelMessage {
   highlightDurationMs?: number;
   id?: string;
   name?: string;
+  path?: string;
   originPattern?: string;
   enabled?: boolean;
+  autoAddToChat?: boolean;
+  aiChatCommand?: string;
+  query?: string;
 }
 
 /**
@@ -90,8 +104,8 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Pushes the latest server configuration, project roots, and runtime status
-   * to the webview.
+   * Pushes the latest server configuration, AI chat settings, project roots,
+   * and runtime status to the webview.
    */
   public postState(): void {
     if (!this.view) {
@@ -155,6 +169,26 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
         void vscode.window.showInformationMessage("Click to Code token copied to clipboard.");
         break;
       }
+      case PanelMessageType.UpdateAiChat: {
+        await this.handlers.onUpdateAiChat(
+          Boolean(message.autoAddToChat),
+          String(message.aiChatCommand ?? "").trim(),
+        );
+        this.postState();
+        break;
+      }
+      case PanelMessageType.SearchCommands: {
+        const query = String(message.query ?? "");
+        const suggestions = await this.handlers.onSearchCommands(query);
+        if (this.view) {
+          void this.view.webview.postMessage({
+            type: PanelMessageType.CommandSuggestions,
+            query,
+            suggestions,
+          });
+        }
+        break;
+      }
       case PanelMessageType.AddRoot:
         await this.handlers.onAddRoot();
         this.postState();
@@ -170,6 +204,7 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
           await this.handlers.onUpdateRoot(
             message.id,
             String(message.name ?? ""),
+            String(message.path ?? ""),
             String(message.originPattern ?? ""),
           );
           this.postState();
@@ -268,6 +303,18 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       margin-bottom: 4px;
       font-size: 12px;
     }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 10px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .checkbox-row label {
+      margin: 0;
+      cursor: pointer;
+    }
     input[type="text"], input[type="number"] {
       width: 100%;
       box-sizing: border-box;
@@ -277,6 +324,10 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       color: var(--vscode-input-foreground);
       border: 1px solid var(--vscode-input-border, transparent);
       border-radius: 2px;
+    }
+    input.mono {
+      font-family: var(--vscode-editor-font-family);
+      font-size: 12px;
     }
     .row {
       display: flex;
@@ -313,6 +364,74 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       margin: -4px 0 8px 0;
       line-height: 1.35;
     }
+    .combobox {
+      position: relative;
+      margin-bottom: 8px;
+    }
+    .combobox input[type="text"] {
+      margin-bottom: 0;
+    }
+    .dropdown {
+      display: none;
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: calc(100% + 2px);
+      max-height: 220px;
+      overflow-y: auto;
+      z-index: 50;
+      background: var(--vscode-dropdown-background, var(--vscode-editorWidget-background));
+      border: 1px solid var(--vscode-focusBorder, var(--vscode-widget-border));
+      border-radius: 2px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    }
+    .dropdown.open {
+      display: block;
+    }
+    .dropdown-item {
+      padding: 6px 8px;
+      cursor: pointer;
+      border-bottom: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.15));
+    }
+    .dropdown-item:last-child {
+      border-bottom: none;
+    }
+    .dropdown-item:hover,
+    .dropdown-item.active {
+      background: var(--vscode-list-activeSelectionBackground);
+      color: var(--vscode-list-activeSelectionForeground);
+    }
+    .dropdown-title {
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dropdown-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      opacity: 0.85;
+      margin-top: 2px;
+    }
+    .dropdown-id {
+      font-family: var(--vscode-editor-font-family);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dropdown-source {
+      flex-shrink: 0;
+      font-size: 10px;
+      opacity: 0.8;
+    }
+    .dropdown-empty {
+      padding: 8px;
+      font-size: 11px;
+      color: var(--vscode-descriptionForeground);
+    }
     .root-card {
       padding: 8px;
       border-radius: 4px;
@@ -331,13 +450,6 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
     }
     .root-top input[type="text"] {
       margin-bottom: 0;
-    }
-    .root-path {
-      font-family: var(--vscode-editor-font-family);
-      font-size: 11px;
-      color: var(--vscode-descriptionForeground);
-      word-break: break-all;
-      margin-bottom: 6px;
     }
     .empty-roots {
       font-size: 12px;
@@ -392,6 +504,34 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
 
   <div class="section">
     <div class="section-header">
+      <h3 class="section-title">AI Chat</h3>
+    </div>
+    <div class="checkbox-row">
+      <input id="autoAddToChatCheckbox" type="checkbox" />
+      <label for="autoAddToChatCheckbox">Auto add to AI chat</label>
+    </div>
+
+    <label for="aiChatCommandInput">Command to run after highlight</label>
+    <div class="combobox">
+      <input
+        id="aiChatCommandInput"
+        class="mono"
+        type="text"
+        autocomplete="off"
+        placeholder="Search command (e.g. add selection, antigravity.insertSnippet)"
+      />
+      <div id="commandDropdown" class="dropdown"></div>
+    </div>
+    <div class="hint">
+      Runs automatically after selecting highlighted code. Example: antigravity.insertSnippet.
+    </div>
+    <div class="row">
+      <button id="saveAiChatBtn" class="secondary" type="button">Save Command</button>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-header">
       <h3 class="section-title">Project Roots</h3>
       <button id="addRootBtn" class="compact" type="button">+ Add Folder</button>
     </div>
@@ -413,7 +553,15 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
     const portInput = document.getElementById("portInput");
     const durationInput = document.getElementById("durationInput");
     const tokenInput = document.getElementById("tokenInput");
+    const autoAddToChatCheckbox = document.getElementById("autoAddToChatCheckbox");
+    const aiChatCommandInput = document.getElementById("aiChatCommandInput");
+    const commandDropdown = document.getElementById("commandDropdown");
     const rootsList = document.getElementById("rootsList");
+
+    let currentSuggestions = [];
+    let activeSuggestionIndex = -1;
+    let searchTimer = null;
+    let lastRenderedRootIds = "";
 
     function isLoopback(host) {
       const value = (host || "").trim().toLowerCase();
@@ -425,7 +573,158 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       warningBanner.classList.toggle("visible", host.trim().length > 0 && !isLoopback(host));
     }
 
+    function postAiChatUpdate() {
+      vscode.postMessage({
+        type: MSG.UpdateAiChat,
+        autoAddToChat: autoAddToChatCheckbox.checked,
+        aiChatCommand: aiChatCommandInput.value.trim(),
+      });
+    }
+
+    function requestCommandSearch(query) {
+      if (searchTimer !== null) {
+        clearTimeout(searchTimer);
+      }
+      searchTimer = setTimeout(() => {
+        vscode.postMessage({
+          type: MSG.SearchCommands,
+          query,
+        });
+      }, 60);
+    }
+
+    function closeDropdown() {
+      commandDropdown.classList.remove("open");
+      activeSuggestionIndex = -1;
+    }
+
+    function selectSuggestion(item) {
+      aiChatCommandInput.value = item.id;
+      closeDropdown();
+      postAiChatUpdate();
+    }
+
+    function renderDropdown(suggestions) {
+      currentSuggestions = suggestions || [];
+      activeSuggestionIndex = currentSuggestions.length > 0 ? 0 : -1;
+      commandDropdown.innerHTML = "";
+
+      if (currentSuggestions.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "dropdown-empty";
+        empty.textContent = "No matching commands found";
+        commandDropdown.appendChild(empty);
+        commandDropdown.classList.add("open");
+        return;
+      }
+
+      currentSuggestions.forEach((item, index) => {
+        const row = document.createElement("div");
+        row.className = index === activeSuggestionIndex ? "dropdown-item active" : "dropdown-item";
+
+        const titleEl = document.createElement("div");
+        titleEl.className = "dropdown-title";
+        titleEl.textContent = item.title || item.id;
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "dropdown-meta";
+
+        const idEl = document.createElement("span");
+        idEl.className = "dropdown-id";
+        idEl.textContent = item.id;
+
+        metaEl.appendChild(idEl);
+
+        if (item.source) {
+          const sourceEl = document.createElement("span");
+          sourceEl.className = "dropdown-source";
+          sourceEl.textContent = item.source;
+          metaEl.appendChild(sourceEl);
+        }
+
+        row.appendChild(titleEl);
+        row.appendChild(metaEl);
+
+        // Use mousedown so selecting runs before input blur closes the dropdown.
+        row.addEventListener("mousedown", (event) => {
+          event.preventDefault();
+          selectSuggestion(item);
+        });
+
+        commandDropdown.appendChild(row);
+      });
+
+      commandDropdown.classList.add("open");
+    }
+
+    function updateActiveDropdownItem() {
+      const items = commandDropdown.querySelectorAll(".dropdown-item");
+      items.forEach((el, index) => {
+        const isActive = index === activeSuggestionIndex;
+        el.classList.toggle("active", isActive);
+        if (isActive) {
+          el.scrollIntoView({ block: "nearest" });
+        }
+      });
+    }
+
     hostInput.addEventListener("input", updateWarning);
+
+    autoAddToChatCheckbox.addEventListener("change", () => {
+      postAiChatUpdate();
+    });
+
+    aiChatCommandInput.addEventListener("focus", () => {
+      requestCommandSearch(aiChatCommandInput.value);
+    });
+
+    aiChatCommandInput.addEventListener("input", () => {
+      requestCommandSearch(aiChatCommandInput.value);
+    });
+
+    aiChatCommandInput.addEventListener("blur", () => {
+      closeDropdown();
+    });
+
+    aiChatCommandInput.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        closeDropdown();
+        return;
+      }
+      if (!commandDropdown.classList.contains("open")) {
+        if (event.key === "Enter") {
+          postAiChatUpdate();
+        }
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (currentSuggestions.length > 0) {
+          activeSuggestionIndex = (activeSuggestionIndex + 1) % currentSuggestions.length;
+          updateActiveDropdownItem();
+        }
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (currentSuggestions.length > 0) {
+          activeSuggestionIndex =
+            (activeSuggestionIndex - 1 + currentSuggestions.length) % currentSuggestions.length;
+          updateActiveDropdownItem();
+        }
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        if (activeSuggestionIndex >= 0 && currentSuggestions[activeSuggestionIndex]) {
+          selectSuggestion(currentSuggestions[activeSuggestionIndex]);
+        } else {
+          closeDropdown();
+          postAiChatUpdate();
+        }
+      }
+    });
+
+    document.getElementById("saveAiChatBtn").addEventListener("click", () => {
+      closeDropdown();
+      postAiChatUpdate();
+    });
 
     document.getElementById("applyBtn").addEventListener("click", () => {
       vscode.postMessage({
@@ -459,6 +758,8 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
 
     function renderRoots(roots) {
       rootsList.innerHTML = "";
+      lastRenderedRootIds = (roots || []).map((r) => r.id).join(",");
+
       if (!roots || roots.length === 0) {
         const empty = document.createElement("div");
         empty.className = "empty-roots";
@@ -479,6 +780,7 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
         checkbox.checked = Boolean(root.enabled);
         checkbox.title = "Enable or disable this project root";
         checkbox.addEventListener("change", () => {
+          checkbox.blur();
           vscode.postMessage({
             type: MSG.ToggleRoot,
             id: root.id,
@@ -494,9 +796,11 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
         top.appendChild(checkbox);
         top.appendChild(nameInput);
 
-        const pathLine = document.createElement("div");
-        pathLine.className = "root-path";
-        pathLine.textContent = root.path;
+        const pathInput = document.createElement("input");
+        pathInput.type = "text";
+        pathInput.className = "mono";
+        pathInput.value = root.path;
+        pathInput.placeholder = "Project path (e.g. ./frontend)";
 
         const originInput = document.createElement("input");
         originInput.type = "text";
@@ -511,10 +815,12 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
         saveBtn.className = "secondary";
         saveBtn.textContent = "Save";
         saveBtn.addEventListener("click", () => {
+          saveBtn.blur();
           vscode.postMessage({
             type: MSG.UpdateRoot,
             id: root.id,
             name: nameInput.value,
+            path: pathInput.value,
             originPattern: originInput.value,
           });
         });
@@ -524,6 +830,7 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
         removeBtn.className = "secondary";
         removeBtn.textContent = "Remove";
         removeBtn.addEventListener("click", () => {
+          removeBtn.blur();
           vscode.postMessage({
             type: MSG.RemoveRoot,
             id: root.id,
@@ -534,18 +841,40 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
         actions.appendChild(removeBtn);
 
         card.appendChild(top);
-        card.appendChild(pathLine);
+        card.appendChild(pathInput);
         card.appendChild(originInput);
         card.appendChild(actions);
         rootsList.appendChild(card);
       }
     }
 
+    function isEditingRootTextInput() {
+      const active = document.activeElement;
+      return (
+        active !== null &&
+        rootsList.contains(active) &&
+        active.tagName === "INPUT" &&
+        active.type === "text"
+      );
+    }
+
     window.addEventListener("message", (event) => {
       const payload = event.data;
-      if (!payload || payload.type !== MSG.StateUpdate) {
+      if (!payload) {
         return;
       }
+
+      if (payload.type === MSG.CommandSuggestions) {
+        if (document.activeElement === aiChatCommandInput) {
+          renderDropdown(payload.suggestions);
+        }
+        return;
+      }
+
+      if (payload.type !== MSG.StateUpdate) {
+        return;
+      }
+
       const state = payload.state;
       if (document.activeElement !== hostInput) {
         hostInput.value = state.host;
@@ -558,6 +887,10 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       }
       if (document.activeElement !== tokenInput) {
         tokenInput.value = state.token;
+      }
+      autoAddToChatCheckbox.checked = Boolean(state.autoAddToChat);
+      if (document.activeElement !== aiChatCommandInput) {
+        aiChatCommandInput.value = state.aiChatCommand || "";
       }
       updateWarning();
 
@@ -574,7 +907,8 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       errorBanner.textContent = errText;
       errorBanner.classList.toggle("visible", errText.length > 0);
 
-      if (!rootsList.contains(document.activeElement)) {
+      const nextRootIds = (state.roots || []).map((r) => r.id).join(",");
+      if (!isEditingRootTextInput() || nextRootIds !== lastRenderedRootIds) {
         renderRoots(state.roots);
       }
     });

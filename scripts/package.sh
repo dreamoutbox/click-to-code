@@ -13,7 +13,7 @@ RELEASE_DIR="$ROOT_DIR/release"
 
 cd "$ROOT_DIR"
 
-./scripts/build.sh
+./scripts/build.sh --filter "./packages/*"
 
 mkdir -p "$RELEASE_DIR"
 

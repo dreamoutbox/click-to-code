@@ -69,6 +69,16 @@
           "maximum": 30000,
           "description": "Duration in milliseconds to display the temporary line highlight."
         },
+        "clickToCode.autoAddToChat": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically execute the configured AI chat command after highlighting clicked code."
+        },
+        "clickToCode.aiChatCommand": {
+          "type": "string",
+          "default": "",
+          "description": "VS Code command ID to run after highlighting code (e.g. antigravity.insertSnippet)."
+        },
         "clickToCode.roots": {
           "type": "array",
           "default": [],

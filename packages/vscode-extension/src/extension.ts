@@ -3,6 +3,11 @@ import { basename, isAbsolute, relative } from "node:path";
 import { ErrorCode, type RevealMessage } from "@click-to-code/protocol";
 import * as vscode from "vscode";
 import { CodeHighlighter } from "./code-highlighter.js";
+import {
+  buildCommandCatalog,
+  searchCommandCatalog,
+  type CommandSuggestion,
+} from "./command-catalog.js";
 import { ControlPanelViewProvider } from "./control-panel-view.js";
 import { generateAuthToken, validateServerConfig } from "./network-config.js";
 import {
@@ -29,12 +34,79 @@ interface ExtensionSettings {
   token: string;
   roots: ProjectRoot[];
   highlightDurationMs: number;
+  autoAddToChat: boolean;
+  aiChatCommand: string;
+}
+
+/**
+ * Extracts a localized string field from an extension manifest entry.
+ *
+ * @param raw - Plain string or `{ value: string }` localized descriptor.
+ * @returns String value, or empty string when absent.
+ */
+function readManifestLabel(raw: unknown): string {
+  if (typeof raw === "string") {
+    return raw.trim();
+  }
+  if (raw && typeof raw === "object" && typeof (raw as { value?: unknown }).value === "string") {
+    return ((raw as { value: string }).value).trim();
+  }
+  return "";
+}
+
+/**
+ * Scans installed VS Code / IDE extensions to gather human-readable titles and
+ * sources for contributed commands (matching the Keyboard Shortcuts view).
+ *
+ * @returns Array of CommandSuggestion metadata entries.
+ */
+function collectContributedCommands(): CommandSuggestion[] {
+  const entries: CommandSuggestion[] = [];
+
+  for (const ext of vscode.extensions.all) {
+    const pkg = ext.packageJSON as
+      | {
+          displayName?: unknown;
+          name?: unknown;
+          contributes?: { commands?: unknown };
+        }
+      | undefined;
+    const rawCommands = pkg?.contributes?.commands;
+    if (!Array.isArray(rawCommands)) {
+      continue;
+    }
+
+    const source =
+      readManifestLabel(pkg?.displayName) || readManifestLabel(pkg?.name) || ext.id;
+
+    for (const rawCmd of rawCommands) {
+      if (!rawCmd || typeof rawCmd !== "object") {
+        continue;
+      }
+      const cmd = rawCmd as { command?: unknown; title?: unknown; category?: unknown };
+      if (typeof cmd.command !== "string" || cmd.command.trim().length === 0) {
+        continue;
+      }
+      const title = readManifestLabel(cmd.title);
+      const category = readManifestLabel(cmd.category);
+      const fullTitle =
+        category && title ? `${category}: ${title}` : title || undefined;
+
+      entries.push({
+        id: cmd.command.trim(),
+        title: fullTitle,
+        source: source || undefined,
+      });
+    }
+  }
+
+  return entries;
 }
 
 /**
  * Reads current Click to Code settings from VS Code configuration.
  *
- * @returns Normalized host, port, token, project roots, and highlight duration.
+ * @returns Normalized host, port, token, project roots, highlight duration, and AI chat settings.
  */
 function readSettings(): ExtensionSettings {
   const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
@@ -47,6 +119,8 @@ function readSettings(): ExtensionSettings {
       "highlightDurationMs",
       DEFAULT_HIGHLIGHT_DURATION_MS,
     ),
+    autoAddToChat: config.get<boolean>("autoAddToChat", false),
+    aiChatCommand: config.get<string>("aiChatCommand", ""),
   };
 }
 
@@ -176,6 +250,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         message,
         settings.highlightDurationMs,
       );
+
+      const chatCommand = settings.aiChatCommand.trim();
+      if (settings.autoAddToChat && chatCommand.length > 0) {
+        try {
+          await vscode.commands.executeCommand(chatCommand);
+        } catch (err: unknown) {
+          const reason = err instanceof Error ? err.message : String(err);
+          void vscode.window.showWarningMessage(
+            `Click to Code: failed to run AI chat command "${chatCommand}": ${reason}`,
+          );
+        }
+      }
+
       return { ok: true, file: targetFilePath };
     },
   });
@@ -208,6 +295,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         port: settings.port,
         token: settings.token,
         highlightDurationMs: settings.highlightDurationMs,
+        autoAddToChat: settings.autoAddToChat,
+        aiChatCommand: settings.aiChatCommand,
         roots: settings.roots,
         snapshot: server.getSnapshot(),
       };
@@ -247,6 +336,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await startFromConfig();
       return nextToken;
     },
+    onUpdateAiChat: async (autoAddToChat: boolean, aiChatCommand: string) => {
+      const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
+      await config.update("autoAddToChat", autoAddToChat, vscode.ConfigurationTarget.Global);
+      await config.update("aiChatCommand", aiChatCommand, vscode.ConfigurationTarget.Global);
+    },
+    onSearchCommands: async (query: string): Promise<CommandSuggestion[]> => {
+      const registeredIds = await vscode.commands.getCommands(true);
+      const catalog = buildCommandCatalog(registeredIds, collectContributedCommands());
+      return searchCommandCatalog(catalog, query);
+    },
     onAddRoot: async () => {
       const folders = getWorkspaceFolders();
       const picked = await vscode.window.showOpenDialog({
@@ -281,17 +380,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const current = readSettings().roots;
       await saveRoots(current.filter((root) => root.id !== id));
     },
-    onUpdateRoot: async (id: string, name: string, originPattern: string) => {
+    onUpdateRoot: async (id: string, name: string, path: string, originPattern: string) => {
       const current = readSettings().roots;
       const updated = current.map((root) => {
         if (root.id !== id) {
           return root;
         }
         const trimmedName = name.trim();
+        const trimmedPath = path.trim();
         const trimmedOrigin = originPattern.trim();
         return {
           ...root,
           name: trimmedName.length > 0 ? trimmedName : root.name,
+          path: trimmedPath.length > 0 ? trimmedPath : root.path,
           originPattern: trimmedOrigin.length > 0 ? trimmedOrigin : undefined,
         };
       });
@@ -315,7 +416,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
   const configChangeDisposable = vscode.workspace.onDidChangeConfiguration((event) => {
-    if (event.affectsConfiguration(`${CONFIG_SECTION}.roots`)) {
+    if (
+      event.affectsConfiguration(`${CONFIG_SECTION}.roots`) ||
+      event.affectsConfiguration(`${CONFIG_SECTION}.autoAddToChat`) ||
+      event.affectsConfiguration(`${CONFIG_SECTION}.aiChatCommand`)
+    ) {
       panelProvider.postState();
     }
     if (suppressConfigRestart) {
