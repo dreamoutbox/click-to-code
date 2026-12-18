@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { basename, isAbsolute, join, relative } from "node:path";
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   ErrorCode,
   MessageType,
@@ -19,9 +19,11 @@ import { formatSavedComments } from "./comment-formatter.js";
 import { ControlPanelViewProvider } from "./control-panel-view.js";
 import { findElementInRoots } from "./element-source-finder.js";
 import { generateAuthToken, validateServerConfig } from "./network-config.js";
+import { detectOriginPatternForDir } from "./port-detector.js";
 import {
   buildEffectiveRoots,
   normalizeProjectRoots,
+  resolveRootAbsolutePath,
   type ProjectRoot,
 } from "./project-root.js";
 import { RevealServer, type RevealHandlerResult } from "./reveal-server.js";
@@ -31,6 +33,7 @@ import { ServerStatusBar } from "./status-bar.js";
 
 const CONFIG_SECTION = "clickToCode";
 const RESTART_COMMAND = "clickToCode.restartServer";
+const ADD_PROJECT_ROOT_COMMAND = "clickToCode.addProjectRoot";
 const COMMENTS_STATE_KEY = "clickToCode.savedCommentsText";
 const COMMENTS_FILE_NAME = "click-to-code-comments.md";
 const DEFAULT_HOST = "127.0.0.1";
@@ -520,8 +523,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
       const selectedFsPath = picked[0].fsPath;
       const storedPath = toStoredRootPath(selectedFsPath, folders[0]);
+      const detectedOrigin = detectOriginPatternForDir(selectedFsPath);
       const originInput = await vscode.window.showInputBox({
         prompt: "Optional origin pattern for this root (e.g. localhost:3000)",
+        value: detectedOrigin ?? "",
         placeHolder: "Leave empty to match by path",
       });
 
@@ -574,6 +579,90 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     await startFromConfig();
   });
 
+  const addProjectRootDisposable = vscode.commands.registerCommand(
+    ADD_PROJECT_ROOT_COMMAND,
+    async (resourceUri?: vscode.Uri) => {
+      const folders = getWorkspaceFolders();
+      let targetDir: string | undefined;
+
+      if (resourceUri && resourceUri.scheme === "file") {
+        const fsPath = resourceUri.fsPath;
+        try {
+          targetDir = statSync(fsPath).isDirectory() ? fsPath : dirname(fsPath);
+        } catch {
+          targetDir = fsPath;
+        }
+      } else if (folders.length === 1) {
+        // Right-clicking empty space in Explorer adds the current workspace folder.
+        targetDir = folders[0];
+      } else if (folders.length > 1) {
+        const chosen = await vscode.window.showWorkspaceFolderPick({
+          placeHolder: "Select workspace folder to add as a Click to Code Project Root",
+        });
+        targetDir = chosen?.uri.fsPath;
+      }
+
+      if (!targetDir) {
+        void vscode.window.showWarningMessage(
+          "Click to Code: no project directory selected or open in workspace.",
+        );
+        return;
+      }
+
+      const resolvedTarget = resolve(targetDir);
+      const storedPath = toStoredRootPath(resolvedTarget, folders[0]);
+      const detectedOrigin = detectOriginPatternForDir(resolvedTarget);
+      const current = readSettings().roots;
+
+      const existing = current.find((root) => {
+        const rootAbs = resolveRootAbsolutePath(root.path, folders[0]);
+        return rootAbs !== null && resolve(rootAbs) === resolvedTarget;
+      });
+
+      if (existing) {
+        const needsUpdate = !existing.enabled || (!existing.originPattern && detectedOrigin);
+        if (needsUpdate) {
+          const updated = current.map((root) =>
+            root.id === existing.id
+              ? {
+                  ...root,
+                  enabled: true,
+                  originPattern: root.originPattern ?? detectedOrigin,
+                }
+              : root,
+          );
+          await saveRoots(updated);
+          panelProvider.postState();
+          const suffix = !existing.originPattern && detectedOrigin ? ` (${detectedOrigin})` : "";
+          void vscode.window.showInformationMessage(
+            `Click to Code: updated existing Project Root "${existing.name}"${suffix}.`,
+          );
+        } else {
+          void vscode.window.showInformationMessage(
+            `Click to Code: "${existing.name}" is already in Project Roots.`,
+          );
+        }
+        return;
+      }
+
+      const name = basename(resolvedTarget) || storedPath;
+      const nextRoot: ProjectRoot = {
+        id: randomUUID(),
+        name,
+        path: storedPath,
+        originPattern: detectedOrigin,
+        enabled: true,
+      };
+      await saveRoots([...current, nextRoot]);
+      panelProvider.postState();
+
+      const originNote = detectedOrigin ? ` with origin ${detectedOrigin}` : "";
+      void vscode.window.showInformationMessage(
+        `Click to Code: added "${name}" (${storedPath}) to Project Roots${originNote}.`,
+      );
+    },
+  );
+
   const configChangeDisposable = vscode.workspace.onDidChangeConfiguration((event) => {
     if (
       event.affectsConfiguration(`${CONFIG_SECTION}.roots`) ||
@@ -600,6 +689,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     statusBar,
     panelDisposable,
     restartDisposable,
+    addProjectRootDisposable,
     configChangeDisposable,
     {
       dispose: () => {

@@ -40,8 +40,21 @@
       {
         "command": "clickToCode.restartServer",
         "title": "Click to Code: Restart Server"
+      },
+      {
+        "command": "clickToCode.addProjectRoot",
+        "title": "Add to Click to Code Project Roots"
       }
     ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "clickToCode.addProjectRoot",
+          "when": "explorerResourceIsFolder || !resourceSet",
+          "group": "navigation"
+        }
+      ]
+    },
     "configuration": {
       "title": "Click to Code",
       "properties": {
