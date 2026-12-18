@@ -57,6 +57,16 @@ After activation, click the **Click to Code** icon in the VS Code Activity Bar (
 
 ### 2. Chrome Extension
 
+**Quick dev launch (recommended):**
+
+```bash
+./scripts/launch-chrome.sh http://localhost:3000
+```
+
+This builds the Chrome extension, creates a gitignored `.chrome-profile/` directory at the repo root if missing, loads `packages/chrome-extension/dist`, and launches Chrome.
+
+**Manual install:**
+
 1. Open `chrome://extensions` in Chrome.
 2. Enable **Developer mode** (top right).
 3. Click **Load unpacked** and select `packages/chrome-extension/dist` (or extract `release/click-to-code-chrome.zip` and load that directory).

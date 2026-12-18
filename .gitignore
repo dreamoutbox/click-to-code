@@ -3,6 +3,7 @@ dist/
 out/
 coverage/
 release/
+.chrome-profile/
 *.vsix
 *.zip
 *.log

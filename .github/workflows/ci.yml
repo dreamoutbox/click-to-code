@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-package:
+    name: Build, Test, and Package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages
+        run: ./scripts/build.sh
+
+      - name: Run typecheck, lint, and tests
+        run: ./scripts/test.sh
+
+      - name: Package VS Code and Chrome extensions
+        run: ./scripts/package.sh
+
+      - name: Upload packaged artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: click-to-code-packages
+          path: |
+            release/click-to-code-vscode.vsix
+            release/click-to-code-chrome.zip
+          if-no-files-found: error
