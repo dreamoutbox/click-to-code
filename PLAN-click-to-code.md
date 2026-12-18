@@ -37,15 +37,15 @@ Page (dev build) --data-attr / framework debug info--> Chrome content script
   - [x] Unit tests (valid, malformed, missing fields)
 - Done when: protocol tests pass; both extensions can import the package.
 
-### Phase 3: VS Code extension - server and reveal [STATUS: TODO]
+### Phase 3: VS Code extension - server and reveal [STATUS: DONE]
 - Goal: VS Code receives a reveal message and opens/highlights the range.
 - Tasks:
-  - [ ] Activate on startup; start WebSocket server using `host`/`port` settings (default `127.0.0.1:9123`)
-  - [ ] Handler: resolve file (absolute or workspace-relative), open, reveal range, select
-  - [ ] Temporary highlight decoration that fades after a few seconds
-  - [ ] Status bar item (listening / connected); command to restart server
-  - [ ] Reject files outside configured roots (see Phase 5)
-  - [ ] Unit tests for path resolution/validation; manual test with a `wscat` message
+  - [x] Activate on startup; start WebSocket server using `host`/`port` settings (default `127.0.0.1:9123`)
+  - [x] Handler: resolve file (absolute or workspace-relative), open, reveal range, select
+  - [x] Temporary highlight decoration that fades after a few seconds
+  - [x] Status bar item (listening / connected); command to restart server
+  - [x] Reject files outside configured roots (see Phase 5)
+  - [x] Unit tests for path resolution/validation; manual test with a `wscat` message
 - Done when: sending a reveal message via CLI opens and highlights the correct lines in the Extension Development Host.
 
 ### Phase 4: VS Code side panel (activity bar view) [STATUS: TODO]

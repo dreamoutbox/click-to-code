@@ -1,11 +1,60 @@
 {
-  "name": "@click-to-code/vscode-extension",
+  "name": "click-to-code",
+  "displayName": "Click to Code",
+  "description": "Receive element click locations from Chrome and highlight the matching source code in VS Code.",
   "version": "0.1.0",
+  "publisher": "click-to-code",
   "private": true,
   "type": "module",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./dist/extension.cjs",
+  "contributes": {
+    "commands": [
+      {
+        "command": "clickToCode.restartServer",
+        "title": "Click to Code: Restart Server"
+      }
+    ],
+    "configuration": {
+      "title": "Click to Code",
+      "properties": {
+        "clickToCode.host": {
+          "type": "string",
+          "default": "127.0.0.1",
+          "description": "IP address or hostname the WebSocket server listens on."
+        },
+        "clickToCode.port": {
+          "type": "number",
+          "default": 9123,
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "TCP port the WebSocket server listens on."
+        },
+        "clickToCode.highlightDurationMs": {
+          "type": "number",
+          "default": 2500,
+          "minimum": 200,
+          "maximum": 30000,
+          "description": "Duration in milliseconds to display the temporary line highlight."
+        }
+      }
+    }
+  },
   "dependencies": {
-    "@click-to-code/protocol": "workspace:*"
+    "@click-to-code/protocol": "workspace:*",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.90.0",
+    "@types/ws": "^8.18.0"
   },
   "scripts": {
     "build": "node esbuild.mjs",
