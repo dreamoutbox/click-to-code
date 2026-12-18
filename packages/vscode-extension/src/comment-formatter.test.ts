@@ -65,4 +65,74 @@ describe("formatSavedComments", () => {
       ].join("\n"),
     );
   });
+
+  it("resolves vanilla HTML comment element fingerprints into exact file line ranges", () => {
+    const vanillaDir = join(tempBase, "vanilla-html");
+    mkdirSync(vanillaDir, { recursive: true });
+    writeFileSync(
+      join(vanillaDir, "index.html"),
+      [
+        "<!DOCTYPE html>",
+        "<html>",
+        "<body>",
+        '  <form id="feedback-form" class="stack">',
+        '    <input id="email-input" type="email" />',
+        '    <button id="submit-feedback-btn" type="submit">Send Feedback</button>',
+        "  </form>",
+        "</body>",
+        "</html>",
+      ].join("\n"),
+    );
+
+    const roots = buildEffectiveRoots(
+      normalizeProjectRoots([
+        {
+          id: "v1",
+          name: "vanilla-html",
+          path: "./vanilla-html",
+          originPattern: "localhost:3003",
+          enabled: true,
+        },
+      ]),
+      [tempBase],
+    );
+
+    const output = formatSavedComments(
+      {
+        type: MessageType.SaveComments,
+        origin: "http://localhost:3003",
+        pageUrl: "http://localhost:3003/",
+        comments: [
+          {
+            id: "c1",
+            text: "make input and button stay in same line",
+            locations: [],
+            elements: [
+              {
+                tag: "form",
+                id: "feedback-form",
+                classes: ["stack"],
+                pagePath: "/",
+              },
+              {
+                tag: "button",
+                id: "submit-feedback-btn",
+                text: "Send Feedback",
+                pagePath: "/",
+              },
+            ],
+          },
+        ],
+      },
+      roots,
+      tempBase,
+    );
+
+    expect(output).toBe(
+      [
+        "[1] vanilla-html/index.html:L4-L7",
+        "make input and button stay in same line",
+      ].join("\n"),
+    );
+  });
 });

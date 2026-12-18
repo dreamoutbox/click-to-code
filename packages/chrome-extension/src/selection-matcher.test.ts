@@ -1,7 +1,11 @@
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { DataAttributeResolver } from "./resolvers/data-attribute-resolver.js";
-import { collectLocationsInRect, deduplicateLocations } from "./selection-matcher.js";
+import {
+  collectElementsInRect,
+  collectLocationsInRect,
+  deduplicateLocations,
+} from "./selection-matcher.js";
 
 function mockRect(element: Element, left: number, top: number, width: number, height: number): void {
   Object.defineProperty(element, "getBoundingClientRect", {
@@ -77,5 +81,23 @@ describe("selection-matcher", () => {
     expect(locations).toEqual([
       { file: "src/CounterCard.tsx", line: 7, column: 5, endLine: 20, endColumn: 15 },
     ]);
+  });
+
+  it("collects outermost DOM elements on uninstrumented vanilla HTML pages without duplicating children", () => {
+    const dom = new JSDOM(`
+      <form id="feedback-form">
+        <label for="email">Email</label>
+        <input id="email" type="email" />
+        <button id="submit" type="submit">Send Feedback</button>
+      </form>
+    `);
+    const doc = dom.window.document;
+    mockRect(doc.getElementById("feedback-form")!, 20, 40, 320, 120);
+    mockRect(doc.getElementById("email")!, 24, 70, 300, 32);
+    mockRect(doc.getElementById("submit")!, 24, 112, 300, 36);
+
+    const elements = collectElementsInRect({ left: 10, top: 30, width: 340, height: 140 }, doc);
+
+    expect(elements.map((el) => el.id)).toEqual(["feedback-form"]);
   });
 });

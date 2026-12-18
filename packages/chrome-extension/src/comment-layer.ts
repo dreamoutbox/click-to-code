@@ -1,4 +1,4 @@
-import type { SourceLocation } from "@click-to-code/protocol";
+import type { ElementFingerprint, SourceLocation } from "@click-to-code/protocol";
 import type { CommentRect, PageComment } from "./page-comment.js";
 import type { ViewportRect } from "./selection-matcher.js";
 
@@ -6,6 +6,7 @@ const LAYER_Z_INDEX = "2147483644";
 const MARQUEE_Z_INDEX = "2147483645";
 const COMPOSER_Z_INDEX = "2147483646";
 const COMPOSER_WIDTH_PX = 290;
+const ESTIMATED_COMPOSER_HEIGHT_PX = 160;
 
 /**
  * Options for opening the inline comment composer/editor popover.
@@ -13,6 +14,7 @@ const COMPOSER_WIDTH_PX = 290;
 export interface CommentComposerOptions {
   anchorRect: CommentRect;
   locations: SourceLocation[];
+  elements?: ElementFingerprint[];
   initialText?: string;
   onSave: (text: string) => void;
   onCancel: () => void;
@@ -27,22 +29,32 @@ export interface CommentRenderHandlers {
 }
 
 /**
- * Formats a compact file:line[-endLine] summary for display inside comment UI.
+ * Formats a compact file:line[-endLine] (or element tag/id fallback) summary
+ * for display inside comment UI.
  *
  * @param locations - Source locations attached to a comment.
+ * @param elements - Fallback DOM fingerprints for zero-plugin apps.
  * @returns Human-readable summary string.
  */
-function formatLocationsSummary(locations: readonly SourceLocation[]): string {
-  if (locations.length === 0) {
-    return "Page region (no source attribute)";
+function formatLocationsSummary(
+  locations: readonly SourceLocation[],
+  elements?: readonly ElementFingerprint[],
+): string {
+  if (locations.length > 0) {
+    return locations
+      .map((loc) =>
+        loc.endLine !== undefined && loc.endLine > loc.line
+          ? `${loc.file}:${loc.line}-${loc.endLine}`
+          : `${loc.file}:${loc.line}`,
+      )
+      .join(", ");
   }
-  return locations
-    .map((loc) =>
-      loc.endLine !== undefined && loc.endLine > loc.line
-        ? `${loc.file}:${loc.line}-${loc.endLine}`
-        : `${loc.file}:${loc.line}`,
-    )
-    .join(", ");
+  if (elements && elements.length > 0) {
+    return elements
+      .map((el) => (el.id ? `<${el.tag}#${el.id}>` : `<${el.tag}>`))
+      .join(", ");
+  }
+  return "Page region (source search)";
 }
 
 /**
@@ -150,7 +162,7 @@ export class CommentLayer {
    *
    * @param options - Anchor position, resolved locations, initial text, and callbacks.
    */
-  public openComposer(options: CommentComposerOptions): void {
+  public openComposer(options: CommentComposerOptions): ViewportRect {
     this.closeComposer();
 
     const card = document.createElement("div");
@@ -158,7 +170,11 @@ export class CommentLayer {
 
     const maxLeft = Math.max(8, window.scrollX + window.innerWidth - COMPOSER_WIDTH_PX - 12);
     const left = Math.min(Math.max(8, options.anchorRect.left), maxLeft);
-    const top = options.anchorRect.top + options.anchorRect.height + 8;
+    const belowTop = options.anchorRect.top + options.anchorRect.height + 8;
+    const viewportBottom = window.scrollY + window.innerHeight;
+    const fitsBelow = belowTop + ESTIMATED_COMPOSER_HEIGHT_PX <= viewportBottom - 12;
+    const aboveTop = options.anchorRect.top - ESTIMATED_COMPOSER_HEIGHT_PX - 8;
+    const top = !fitsBelow && aboveTop >= window.scrollY + 12 ? aboveTop : belowTop;
 
     Object.assign(card.style, {
       position: "absolute",
@@ -178,7 +194,7 @@ export class CommentLayer {
     });
 
     const sourceBadge = document.createElement("div");
-    sourceBadge.textContent = formatLocationsSummary(options.locations);
+    sourceBadge.textContent = formatLocationsSummary(options.locations, options.elements);
     Object.assign(sourceBadge.style, {
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
       fontSize: "11px",
@@ -279,6 +295,14 @@ export class CommentLayer {
 
     textarea.focus();
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+
+    const rect = card.getBoundingClientRect();
+    return {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
   }
 
   /**
@@ -315,7 +339,7 @@ export class CommentLayer {
 
       const bubble = document.createElement("div");
       bubble.dataset.clickToCodeUi = "true";
-      bubble.title = `${comment.text}\n(${formatLocationsSummary(comment.locations)})\nClick to edit`;
+      bubble.title = `${comment.text}\n(${formatLocationsSummary(comment.locations, comment.elements)})\nClick to edit`;
       const bubbleTop = Math.max(4, comment.rect.top - 28);
       Object.assign(bubble.style, {
         position: "absolute",

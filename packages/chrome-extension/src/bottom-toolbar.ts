@@ -1,6 +1,17 @@
 import { ActiveTool } from "./active-tool.js";
+import type { ViewportRect } from "./selection-matcher.js";
 
 const TOOLBAR_Z_INDEX = "2147483647";
+const TOOLBAR_SAFE_MARGIN_PX = 76;
+
+/**
+ * Vertical dock edge for the floating toolbar so it moves out of the way
+ * whenever a comment box opens near the bottom or top of the viewport.
+ */
+export enum ToolbarDock {
+  Bottom = "bottom",
+  Top = "top",
+}
 
 /**
  * Callbacks fired by user clicks on the floating bottom menu bar.
@@ -13,8 +24,44 @@ export interface BottomToolbarHandlers {
 }
 
 /**
- * Floating bottom menu bar displayed on the page for switching between
- * Inspect mode and Comment mode, saving annotations to VS Code, or closing.
+ * Chooses whether the floating toolbar should dock at the top or bottom edge
+ * so it avoids overlapping `blockedRect` within the current viewport.
+ *
+ * @param blockedRect - Viewport bounding rectangle to avoid, or null for default bottom dock.
+ * @param viewportHeight - Current viewport height in pixels.
+ * @returns Target ToolbarDock edge.
+ * @example
+ * chooseToolbarDock({ left: 40, top: 680, width: 320, height: 140 }, 800) // ToolbarDock.Top
+ */
+export function chooseToolbarDock(
+  blockedRect: ViewportRect | null,
+  viewportHeight: number,
+): ToolbarDock {
+  if (!blockedRect) {
+    return ToolbarDock.Bottom;
+  }
+
+  const blocksBottom =
+    blockedRect.top + blockedRect.height >= viewportHeight - TOOLBAR_SAFE_MARGIN_PX;
+  const blocksTop = blockedRect.top <= TOOLBAR_SAFE_MARGIN_PX;
+
+  if (blocksBottom && !blocksTop) {
+    return ToolbarDock.Top;
+  }
+  if (blocksTop && !blocksBottom) {
+    return ToolbarDock.Bottom;
+  }
+  if (blocksBottom && blocksTop) {
+    const centerY = blockedRect.top + blockedRect.height / 2;
+    return centerY > viewportHeight / 2 ? ToolbarDock.Top : ToolbarDock.Bottom;
+  }
+  return ToolbarDock.Bottom;
+}
+
+/**
+ * Floating menu bar displayed on the page for switching between Inspect mode
+ * and Comment mode, saving annotations to VS Code, or closing. Automatically
+ * flips between bottom and top edges so it never blocks an open comment box.
  */
 export class BottomToolbar {
   private rootEl: HTMLDivElement | null = null;
@@ -22,6 +69,7 @@ export class BottomToolbar {
   private commentBtn: HTMLButtonElement | null = null;
   private saveBtn: HTMLButtonElement | null = null;
   private clearBtn: HTMLButtonElement | null = null;
+  private dock: ToolbarDock = ToolbarDock.Bottom;
   private readonly handlers: BottomToolbarHandlers;
 
   constructor(handlers: BottomToolbarHandlers) {
@@ -29,8 +77,8 @@ export class BottomToolbar {
   }
 
   /**
-   * Renders or updates the floating bottom menu bar with the current active
-   * tool, saved comment count, and saving state.
+   * Renders or updates the floating menu bar with the current active tool,
+   * saved comment count, and saving state.
    *
    * @param tool - Currently active tool.
    * @param commentCount - Number of saved in-page comments.
@@ -43,6 +91,7 @@ export class BottomToolbar {
     }
 
     this.rootEl.style.display = "flex";
+    this.applyDockPosition();
     this.styleToolButton(this.inspectBtn, tool === ActiveTool.Inspect);
     this.styleToolButton(this.commentBtn, tool === ActiveTool.Comment);
 
@@ -61,11 +110,38 @@ export class BottomToolbar {
   }
 
   /**
-   * Hides the floating bottom toolbar.
+   * Repositions the toolbar to the top or bottom edge so it does not overlap
+   * `blockedRect` (e.g. an open comment composer popover). Pass `null` to
+   * return to the default bottom edge.
+   *
+   * @param blockedRect - Viewport bounding rectangle to avoid, or null.
+   */
+  public avoidRect(blockedRect: ViewportRect | null): void {
+    this.dock = chooseToolbarDock(blockedRect, window.innerHeight);
+    this.applyDockPosition();
+  }
+
+  /**
+   * Hides the floating toolbar and resets dock position to bottom.
    */
   public hide(): void {
+    this.dock = ToolbarDock.Bottom;
     if (this.rootEl) {
       this.rootEl.style.display = "none";
+      this.applyDockPosition();
+    }
+  }
+
+  private applyDockPosition(): void {
+    if (!this.rootEl) {
+      return;
+    }
+    if (this.dock === ToolbarDock.Top) {
+      this.rootEl.style.top = "16px";
+      this.rootEl.style.bottom = "auto";
+    } else {
+      this.rootEl.style.bottom = "16px";
+      this.rootEl.style.top = "auto";
     }
   }
 

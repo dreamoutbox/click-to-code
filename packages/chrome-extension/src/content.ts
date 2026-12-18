@@ -1,4 +1,4 @@
-import type { CommentEntry, SourceLocation } from "@click-to-code/protocol";
+import type { CommentEntry, ElementFingerprint, SourceLocation } from "@click-to-code/protocol";
 import { ActiveTool } from "./active-tool.js";
 import { BottomToolbar } from "./bottom-toolbar.js";
 import { BridgeEvent, PROBE_ATTRIBUTE } from "./bridge-event.js";
@@ -9,7 +9,11 @@ import type { CommentRect, PageComment } from "./page-comment.js";
 import { PickerOverlay, ToastTone } from "./picker-overlay.js";
 import { DataAttributeResolver } from "./resolvers/data-attribute-resolver.js";
 import type { ResolvedSource } from "./resolvers/source-resolver.js";
-import { collectLocationsInRect, type ViewportRect } from "./selection-matcher.js";
+import {
+  collectElementsInRect,
+  deduplicateLocations,
+  type ViewportRect,
+} from "./selection-matcher.js";
 import { mapLocationFromCache, mapLocationWithSourceMap } from "./source-map-resolver.js";
 
 const TOGGLE_DEBOUNCE_MS = 250;
@@ -42,7 +46,7 @@ const toolbar = new BottomToolbar({
   },
   onClear: () => {
     comments = [];
-    commentLayer.closeComposer();
+    closeCommentComposer();
     renderCommentState();
     overlay.showToast("Cleared all comments on this page", ToastTone.Info);
   },
@@ -187,6 +191,11 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
+function closeCommentComposer(): void {
+  commentLayer.closeComposer();
+  toolbar.avoidRect(null);
+}
+
 function renderCommentState(): void {
   commentLayer.renderComments(comments, {
     onEdit: (comment) => {
@@ -194,7 +203,7 @@ function renderCommentState(): void {
     },
     onDelete: (id) => {
       comments = comments.filter((item) => item.id !== id);
-      commentLayer.closeComposer();
+      closeCommentComposer();
       renderCommentState();
     },
   });
@@ -205,20 +214,23 @@ function renderCommentState(): void {
 }
 
 function openEditComment(comment: PageComment): void {
-  commentLayer.openComposer({
+  const composerRect = commentLayer.openComposer({
     anchorRect: comment.rect,
     locations: comment.locations,
+    elements: comment.elements,
     initialText: comment.text,
     onSave: (updatedText) => {
+      toolbar.avoidRect(null);
       comments = comments.map((item) =>
         item.id === comment.id ? { ...item, text: updatedText } : item,
       );
       renderCommentState();
     },
     onCancel: () => {
-      // Keep existing comment unchanged.
+      toolbar.avoidRect(null);
     },
   });
+  toolbar.avoidRect(composerRect);
 }
 
 function saveAllCommentsToVsCode(): void {
@@ -235,6 +247,7 @@ function saveAllCommentsToVsCode(): void {
     id: comment.id,
     text: comment.text,
     locations: comment.locations,
+    ...(comment.elements && comment.elements.length > 0 ? { elements: comment.elements } : {}),
   }));
 
   chrome.runtime.sendMessage(
@@ -378,7 +391,7 @@ function handleCommentMouseDown(event: MouseEvent): void {
   }
 
   event.preventDefault();
-  commentLayer.closeComposer();
+  closeCommentComposer();
 
   isDragging = true;
   dragStartX = event.clientX;
@@ -417,7 +430,7 @@ function handleCommentMouseUp(event: MouseEvent): void {
     event.target instanceof Element && !isOwnUiTarget(event.target) ? event.target : null;
 
   let targetViewportRect = dragRect;
-  let locations: SourceLocation[];
+  let matchedElements: Element[];
 
   if (dragRect.width < MIN_DRAG_DISTANCE_PX && dragRect.height < MIN_DRAG_DISTANCE_PX) {
     // Small click without dragging: wrap the clicked element directly.
@@ -429,13 +442,12 @@ function handleCommentMouseUp(event: MouseEvent): void {
         width: elRect.width,
         height: elRect.height,
       };
-      const resolved = resolveElementLocation(clickedElement);
-      locations = resolved ? [resolved] : [];
+      matchedElements = [clickedElement];
     } else {
-      locations = [];
+      matchedElements = [];
     }
   } else {
-    locations = collectLocationsInRect(dragRect, resolveElementLocation);
+    matchedElements = collectElementsInRect(dragRect);
   }
 
   const docRect: CommentRect = {
@@ -445,26 +457,44 @@ function handleCommentMouseUp(event: MouseEvent): void {
     height: Math.max(targetViewportRect.height, 20),
   };
 
-  commentLayer.openComposer({
-    anchorRect: docRect,
-    locations,
-    onSave: (text) => {
-      commentCounter += 1;
-      comments = [
-        ...comments,
-        {
-          id: `comment-${commentCounter}`,
-          text,
-          rect: docRect,
-          locations,
+  void Promise.all(matchedElements.map((el) => resolveElementLocationAsync(el))).then(
+    (resolvedList) => {
+      const locations = deduplicateLocations(
+        resolvedList.filter((loc): loc is SourceLocation => loc !== null),
+      );
+      const elements: ElementFingerprint[] | undefined =
+        locations.length === 0 && matchedElements.length > 0
+          ? matchedElements
+              .slice(0, 6)
+              .map((el) => captureElementFingerprint(el, window.location.pathname))
+          : undefined;
+
+      const composerRect = commentLayer.openComposer({
+        anchorRect: docRect,
+        locations,
+        elements,
+        onSave: (text) => {
+          toolbar.avoidRect(null);
+          commentCounter += 1;
+          comments = [
+            ...comments,
+            {
+              id: `comment-${commentCounter}`,
+              text,
+              rect: docRect,
+              locations,
+              elements,
+            },
+          ];
+          renderCommentState();
         },
-      ];
-      renderCommentState();
+        onCancel: () => {
+          toolbar.avoidRect(null);
+        },
+      });
+      toolbar.avoidRect(composerRect);
     },
-    onCancel: () => {
-      // Discard unfinished draft.
-    },
-  });
+  );
 }
 
 function handleCommentClickCapture(event: MouseEvent): void {
@@ -483,7 +513,7 @@ function handleGlobalKeyDown(event: KeyboardEvent): void {
     if (commentLayer.isComposerOpen()) {
       event.preventDefault();
       event.stopPropagation();
-      commentLayer.closeComposer();
+      closeCommentComposer();
       return;
     }
     if (activeTool !== ActiveTool.None || toolbarVisible) {
@@ -558,6 +588,7 @@ function detachToolListeners(): void {
  */
 function setActiveTool(nextTool: ActiveTool): void {
   detachToolListeners();
+  closeCommentComposer();
   activeTool = nextTool;
   lastToggleTimestamp = Date.now();
 
@@ -585,7 +616,7 @@ function setActiveTool(nextTool: ActiveTool): void {
 
 function closeToolbarAndTools(): void {
   detachToolListeners();
-  commentLayer.closeComposer();
+  closeCommentComposer();
   activeTool = ActiveTool.None;
   toolbarVisible = false;
   toolbar.hide();

@@ -143,6 +143,7 @@ describe("parseMessage", () => {
           id: "c2",
           text: "General layout note",
           locations: [],
+          elements: [{ tag: "FORM", id: "feedback-form", pagePath: "/" }],
         },
       ],
     });
@@ -150,6 +151,7 @@ describe("parseMessage", () => {
     if (valid.ok && valid.message.type === MessageType.SaveComments) {
       expect(valid.message.comments).toHaveLength(2);
       expect(valid.message.comments[0].locations[0].endLine).toBe(19);
+      expect(valid.message.comments[1].elements?.[0].tag).toBe("form");
     }
 
     expect(parseMessage({ type: MessageType.SaveComments, comments: [] }).ok).toBe(false);

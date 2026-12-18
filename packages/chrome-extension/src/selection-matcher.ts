@@ -81,20 +81,19 @@ export function deduplicateLocations(locations: readonly SourceLocation[]): Sour
 }
 
 /**
- * Collects deduplicated SourceLocations for page elements covered by a dragged
- * viewport selection rectangle, falling back to the element at the center point.
+ * Collects top-level DOM elements covered by a dragged viewport selection
+ * rectangle (pruning descendants whose ancestor is already selected), falling
+ * back to the deepest element at the rectangle's center point.
  *
  * @param dragRect - Dragged selection box in viewport coordinates.
- * @param resolveElement - Source resolver function (e.g. MAIN-world bridge).
  * @param doc - Target document (defaults to global `document`).
- * @returns Deduplicated array of matched SourceLocations.
+ * @returns Deduplicated array of matched DOM Elements.
  */
-export function collectLocationsInRect(
+export function collectElementsInRect(
   dragRect: ViewportRect,
-  resolveElement: (element: Element) => SourceLocation | null,
   doc: Document = document,
-): SourceLocation[] {
-  const matchedLocations: SourceLocation[] = [];
+): Element[] {
+  const matched: Element[] = [];
   const root = doc.body ?? doc.documentElement;
 
   if (root && dragRect.width >= 4 && dragRect.height >= 4) {
@@ -121,18 +120,17 @@ export function collectLocationsInRect(
         continue;
       }
 
-      const location = resolveElement(element);
-      if (location !== null) {
-        matchedLocations.push(location);
-      }
+      matched.push(element);
     }
   }
 
-  if (matchedLocations.length > 0) {
-    return deduplicateLocations(matchedLocations);
+  if (matched.length > 0) {
+    // Keep outermost matched elements so dragging over a <form> captures <form> without duplicating its children.
+    return matched.filter(
+      (candidate) => !matched.some((other) => other !== candidate && other.contains(candidate)),
+    );
   }
 
-  // Fallback for small drags inside a large element or single-click selection.
   const centerX = dragRect.left + dragRect.width / 2;
   const centerY = dragRect.top + dragRect.height / 2;
   if (typeof doc.elementsFromPoint === "function") {
@@ -144,12 +142,36 @@ export function collectLocationsInRect(
       if (element.closest('[data-click-to-code-ui="true"]') !== null) {
         continue;
       }
-      const location = resolveElement(element);
-      if (location !== null) {
-        return [location];
-      }
+      return [element];
     }
   }
 
   return [];
+}
+
+/**
+ * Collects deduplicated SourceLocations for page elements covered by a dragged
+ * viewport selection rectangle, falling back to the element at the center point.
+ *
+ * @param dragRect - Dragged selection box in viewport coordinates.
+ * @param resolveElement - Source resolver function (e.g. MAIN-world bridge).
+ * @param doc - Target document (defaults to global `document`).
+ * @returns Deduplicated array of matched SourceLocations.
+ */
+export function collectLocationsInRect(
+  dragRect: ViewportRect,
+  resolveElement: (element: Element) => SourceLocation | null,
+  doc: Document = document,
+): SourceLocation[] {
+  const matchedElements = collectElementsInRect(dragRect, doc);
+  const locations: SourceLocation[] = [];
+
+  for (const element of matchedElements) {
+    const location = resolveElement(element);
+    if (location !== null) {
+      locations.push(location);
+    }
+  }
+
+  return deduplicateLocations(locations);
 }
