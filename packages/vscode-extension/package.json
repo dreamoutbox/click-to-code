@@ -17,6 +17,24 @@
   ],
   "main": "./dist/extension.cjs",
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "clickToCode",
+          "title": "Click to Code",
+          "icon": "media/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "clickToCode": [
+        {
+          "type": "webview",
+          "id": "clickToCode.controlPanel",
+          "name": "Control Panel"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "clickToCode.restartServer",
@@ -37,6 +55,11 @@
           "minimum": 1,
           "maximum": 65535,
           "description": "TCP port the WebSocket server listens on."
+        },
+        "clickToCode.token": {
+          "type": "string",
+          "default": "",
+          "description": "Shared secret token required by clients when listening on a non-loopback address."
         },
         "clickToCode.highlightDurationMs": {
           "type": "number",

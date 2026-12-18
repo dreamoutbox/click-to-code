@@ -1,6 +1,8 @@
 import type { RevealMessage } from "@click-to-code/protocol";
 import * as vscode from "vscode";
 import { CodeHighlighter } from "./code-highlighter.js";
+import { ControlPanelViewProvider } from "./control-panel-view.js";
+import { generateAuthToken, validateServerConfig } from "./network-config.js";
 import { resolveWorkspaceFile } from "./path-resolver.js";
 import { RevealServer, type RevealHandlerResult } from "./reveal-server.js";
 import { ServerStatusBar } from "./status-bar.js";
@@ -16,24 +18,43 @@ let activeServer: RevealServer | undefined;
 interface ExtensionSettings {
   host: string;
   port: number;
+  token: string;
   highlightDurationMs: number;
 }
 
 /**
- * Reads current Click to Code settings from VS Code workspace configuration.
+ * Reads current Click to Code settings from VS Code configuration.
  *
- * @returns Normalized host, port, and highlight duration values.
+ * @returns Normalized host, port, token, and highlight duration values.
  */
 function readSettings(): ExtensionSettings {
   const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
   return {
     host: config.get<string>("host", DEFAULT_HOST),
     port: config.get<number>("port", DEFAULT_PORT),
+    token: config.get<string>("token", ""),
     highlightDurationMs: config.get<number>(
       "highlightDurationMs",
       DEFAULT_HIGHLIGHT_DURATION_MS,
     ),
   };
+}
+
+/**
+ * Ensures a shared token exists in global settings so switching to 0.0.0.0
+ * immediately has an auto-generated secret ready.
+ *
+ * @returns Existing or newly generated token string.
+ */
+async function ensureAuthToken(): Promise<string> {
+  const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
+  const existing = config.get<string>("token", "").trim();
+  if (existing.length > 0) {
+    return existing;
+  }
+  const generated = generateAuthToken();
+  await config.update("token", generated, vscode.ConfigurationTarget.Global);
+  return generated;
 }
 
 /**
@@ -48,17 +69,24 @@ function getWorkspaceRoots(): string[] {
 
 /**
  * Activates the Click to Code VS Code extension, starting the local WebSocket
- * server and registering the restart command and status bar indicator.
+ * server and registering the activity bar control panel and status bar item.
  *
  * @param context - VS Code extension lifecycle context.
  */
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const highlighter = new CodeHighlighter();
   const statusBar = new ServerStatusBar(RESTART_COMMAND);
+  let suppressConfigRestart = false;
+  const stateListeners: Array<() => void> = [];
+
+  await ensureAuthToken();
 
   const server = new RevealServer({
     onStateChange: (snapshot) => {
       statusBar.update(snapshot);
+      for (const listener of stateListeners) {
+        listener();
+      }
     },
     onReveal: async (message: RevealMessage): Promise<RevealHandlerResult> => {
       const resolution = resolveWorkspaceFile(message.file, getWorkspaceRoots());
@@ -80,8 +108,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const startFromConfig = async (): Promise<void> => {
     const settings = readSettings();
+    const validation = validateServerConfig(settings.host, settings.port, settings.token);
+    if (!validation.ok) {
+      void vscode.window.showErrorMessage(`Click to Code: ${validation.error}`);
+      return;
+    }
+
     try {
-      await server.restart(settings.host, settings.port);
+      await server.restart(settings.host, settings.port, settings.token);
     } catch (err: unknown) {
       const reason = err instanceof Error ? err.message : String(err);
       void vscode.window.showErrorMessage(
@@ -90,14 +124,66 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   };
 
+  const panelProvider = new ControlPanelViewProvider({
+    getState: () => {
+      const settings = readSettings();
+      return {
+        host: settings.host,
+        port: settings.port,
+        token: settings.token,
+        snapshot: server.getSnapshot(),
+      };
+    },
+    onApplyServer: async (host, port, token) => {
+      const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
+      suppressConfigRestart = true;
+      try {
+        await config.update("host", host, vscode.ConfigurationTarget.Global);
+        await config.update("port", port, vscode.ConfigurationTarget.Global);
+        await config.update("token", token, vscode.ConfigurationTarget.Global);
+      } finally {
+        suppressConfigRestart = false;
+      }
+      await startFromConfig();
+    },
+    onStartServer: async () => {
+      await startFromConfig();
+    },
+    onStopServer: async () => {
+      await server.stop();
+    },
+    onRegenerateToken: async () => {
+      const nextToken = generateAuthToken();
+      const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
+      suppressConfigRestart = true;
+      try {
+        await config.update("token", nextToken, vscode.ConfigurationTarget.Global);
+      } finally {
+        suppressConfigRestart = false;
+      }
+      await startFromConfig();
+      return nextToken;
+    },
+  });
+  stateListeners.push(() => panelProvider.postState());
+
+  const panelDisposable = vscode.window.registerWebviewViewProvider(
+    ControlPanelViewProvider.VIEW_ID,
+    panelProvider,
+  );
+
   const restartDisposable = vscode.commands.registerCommand(RESTART_COMMAND, async () => {
     await startFromConfig();
   });
 
   const configChangeDisposable = vscode.workspace.onDidChangeConfiguration((event) => {
+    if (suppressConfigRestart) {
+      return;
+    }
     if (
       event.affectsConfiguration(`${CONFIG_SECTION}.host`) ||
-      event.affectsConfiguration(`${CONFIG_SECTION}.port`)
+      event.affectsConfiguration(`${CONFIG_SECTION}.port`) ||
+      event.affectsConfiguration(`${CONFIG_SECTION}.token`)
     ) {
       void startFromConfig();
     }
@@ -106,6 +192,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(
     highlighter,
     statusBar,
+    panelDisposable,
     restartDisposable,
     configChangeDisposable,
     {

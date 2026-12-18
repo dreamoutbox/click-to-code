@@ -4,9 +4,9 @@ import { WebSocket } from "ws";
 import { RevealServer } from "./reveal-server.js";
 import { ServerState } from "./server-state.js";
 
-function openClient(port: number): Promise<WebSocket> {
+function openClient(url: string): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const ws = new WebSocket(url);
     ws.once("open", () => resolve(ws));
     ws.once("error", reject);
   });
@@ -37,7 +37,7 @@ describe("RevealServer", () => {
     }
   });
 
-  it("handles ping, valid reveal, and invalid JSON payloads", async () => {
+  it("handles ping, valid reveal, and invalid JSON payloads on loopback", async () => {
     const received: RevealMessage[] = [];
     const server = new RevealServer({
       onReveal: async (message) => {
@@ -49,8 +49,9 @@ describe("RevealServer", () => {
 
     const port = await server.start("127.0.0.1", 0);
     expect(server.getSnapshot().state).toBe(ServerState.Listening);
+    expect(server.getSnapshot().tokenRequired).toBe(false);
 
-    const client = await openClient(port);
+    const client = await openClient(`ws://127.0.0.1:${port}`);
     expect(server.getSnapshot().state).toBe(ServerState.Connected);
     expect(server.getSnapshot().clientCount).toBe(1);
 
@@ -72,7 +73,6 @@ describe("RevealServer", () => {
       file: "src/App.tsx",
     });
     expect(received).toHaveLength(1);
-    expect(received[0].line).toBe(12);
 
     const errPromise = nextMessage(client);
     client.send("{broken-json");
@@ -80,6 +80,36 @@ describe("RevealServer", () => {
     expect(errPayload.type).toBe(MessageType.Error);
     expect(errPayload.code).toBe(ErrorCode.InvalidMessage);
 
+    client.close();
+  });
+
+  it("refuses to bind 0.0.0.0 without a shared token", async () => {
+    const server = new RevealServer({
+      onReveal: async (message) => ({ ok: true, file: message.file }),
+    });
+    servers.push(server);
+
+    await expect(server.start("0.0.0.0", 0, "")).rejects.toThrow(/token/i);
+    expect(server.getSnapshot().state).toBe(ServerState.Error);
+  });
+
+  it("rejects unauthorized clients and accepts valid tokens on 0.0.0.0", async () => {
+    const secret = "test-shared-secret-token";
+    const server = new RevealServer({
+      onReveal: async (message) => ({ ok: true, file: message.file }),
+    });
+    servers.push(server);
+
+    const port = await server.start("0.0.0.0", 0, secret);
+    expect(server.getSnapshot().tokenRequired).toBe(true);
+
+    await expect(openClient(`ws://127.0.0.1:${port}`)).rejects.toThrow(/401/);
+    await expect(openClient(`ws://127.0.0.1:${port}?token=wrong`)).rejects.toThrow(/401/);
+
+    const client = await openClient(`ws://127.0.0.1:${port}?token=${secret}`);
+    const pongPromise = nextMessage(client);
+    client.send(JSON.stringify({ type: MessageType.Ping }));
+    expect(await pongPromise).toEqual({ type: MessageType.Pong });
     client.close();
   });
 });

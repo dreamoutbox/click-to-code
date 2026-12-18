@@ -1,3 +1,4 @@
+import type { IncomingMessage } from "node:http";
 import {
   ErrorCode,
   MessageType,
@@ -6,7 +7,11 @@ import {
   type RevealMessage,
 } from "@click-to-code/protocol";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
+import { isLoopbackHost, tokensMatch } from "./network-config.js";
 import { ServerState } from "./server-state.js";
+
+const TOKEN_HEADER = "x-click-to-code-token";
+const HTTP_UNAUTHORIZED = 401;
 
 /**
  * Result returned by the extension reveal handler for a single request.
@@ -23,6 +28,7 @@ export interface ServerSnapshot {
   host: string;
   port: number;
   clientCount: number;
+  tokenRequired: boolean;
   errorMessage?: string;
 }
 
@@ -35,6 +41,33 @@ export interface RevealServerOptions {
 }
 
 /**
+ * Extracts a client token from either the WebSocket URL query (`?token=...`)
+ * or the `x-click-to-code-token` HTTP upgrade header.
+ *
+ * @param req - Incoming HTTP upgrade request.
+ * @returns Token string when present, otherwise undefined.
+ */
+function extractClientToken(req: IncomingMessage): string | undefined {
+  const headerValue = req.headers[TOKEN_HEADER];
+  if (typeof headerValue === "string" && headerValue.length > 0) {
+    return headerValue;
+  }
+
+  const rawUrl = req.url;
+  if (!rawUrl) {
+    return undefined;
+  }
+
+  try {
+    const parsedUrl = new URL(rawUrl, "http://localhost");
+    const queryToken = parsedUrl.searchParams.get("token");
+    return queryToken ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Local WebSocket server that receives element reveal messages from the
  * Chrome extension and dispatches them to VS Code.
  */
@@ -43,6 +76,8 @@ export class RevealServer {
   private state: ServerState = ServerState.Stopped;
   private host = "127.0.0.1";
   private port = 9123;
+  private token = "";
+  private tokenRequired = false;
   private errorMessage: string | undefined;
   private readonly options: RevealServerOptions;
 
@@ -61,28 +96,62 @@ export class RevealServer {
       host: this.host,
       port: this.port,
       clientCount: this.wss ? this.wss.clients.size : 0,
+      tokenRequired: this.tokenRequired,
       errorMessage: this.errorMessage,
     };
   }
 
   /**
-   * Starts listening on the given host and port.
+   * Starts listening on the given host and port. Refuses to start on a
+   * non-loopback host unless a non-empty token is supplied.
    *
-   * @param host - Interface address to bind (e.g. `127.0.0.1`).
+   * @param host - Interface address to bind (e.g. `127.0.0.1` or `0.0.0.0`).
    * @param port - TCP port to bind (0 selects an ephemeral port).
+   * @param token - Shared secret token required when host is non-loopback.
    * @returns Bound port number once listening.
    */
-  public async start(host: string, port: number): Promise<number> {
+  public async start(host: string, port: number, token = ""): Promise<number> {
     if (this.wss !== null) {
       await this.stop();
     }
 
-    this.host = host;
+    const trimmedHost = host.trim();
+    const trimmedToken = token.trim();
+    const requiresToken = !isLoopbackHost(trimmedHost);
+
+    this.host = trimmedHost;
     this.port = port;
+    this.token = trimmedToken;
+    this.tokenRequired = requiresToken;
     this.errorMessage = undefined;
 
+    if (requiresToken && trimmedToken.length === 0) {
+      const error = new Error(
+        "A shared token is required when listening on a non-loopback address",
+      );
+      this.errorMessage = error.message;
+      this.updateState(ServerState.Error);
+      throw error;
+    }
+
     return new Promise<number>((resolveStart, rejectStart) => {
-      const server = new WebSocketServer({ host, port });
+      const server = new WebSocketServer({
+        host: trimmedHost,
+        port,
+        verifyClient: (info, callback) => {
+          if (!this.tokenRequired) {
+            callback(true);
+            return;
+          }
+          const supplied = extractClientToken(info.req);
+          if (tokensMatch(supplied, this.token)) {
+            callback(true);
+            return;
+          }
+          callback(false, HTTP_UNAUTHORIZED, "Unauthorized: invalid or missing token");
+        },
+      });
+
       let settled = false;
 
       server.once("listening", () => {
@@ -136,15 +205,16 @@ export class RevealServer {
   }
 
   /**
-   * Restarts the server with potentially updated host and port values.
+   * Restarts the server with potentially updated host, port, and token values.
    *
    * @param host - Interface address to bind.
    * @param port - TCP port to bind.
+   * @param token - Shared secret token.
    * @returns Bound port number.
    */
-  public async restart(host: string, port: number): Promise<number> {
+  public async restart(host: string, port: number, token = ""): Promise<number> {
     await this.stop();
-    return this.start(host, port);
+    return this.start(host, port, token);
   }
 
   private handleConnection(socket: WebSocket): void {

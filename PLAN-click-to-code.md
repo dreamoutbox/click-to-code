@@ -48,15 +48,15 @@ Page (dev build) --data-attr / framework debug info--> Chrome content script
   - [x] Unit tests for path resolution/validation; manual test with a `wscat` message
 - Done when: sending a reveal message via CLI opens and highlights the correct lines in the Extension Development Host.
 
-### Phase 4: VS Code side panel (activity bar view) [STATUS: TODO]
+### Phase 4: VS Code side panel (activity bar view) [STATUS: DONE]
 - Goal: A "Click to Code" activity-bar container (like the Git panel) to control the server.
 - Tasks:
-  - [ ] `viewsContainers.activitybar` + a webview view (needs inputs, so webview over TreeView)
-  - [ ] Server section: host input (`127.0.0.1` default, `0.0.0.0` allowed), port input, Start/Stop/Apply, status (listening/clients connected)
-  - [ ] Persist to extension settings (`clickToCode.host`, `clickToCode.port`); restart server on apply
-  - [ ] Shared-secret token field, auto-generated; REQUIRED when host is not loopback (0.0.0.0 exposes the server to the LAN)
-  - [ ] Warning banner when host is non-loopback; server refuses clients without a valid token in that mode
-  - [ ] Validate input (IP/port format) with unit tests
+  - [x] `viewsContainers.activitybar` + a webview view (needs inputs, so webview over TreeView)
+  - [x] Server section: host input (`127.0.0.1` default, `0.0.0.0` allowed), port input, Start/Stop/Apply, status (listening/clients connected)
+  - [x] Persist to extension settings (`clickToCode.host`, `clickToCode.port`); restart server on apply
+  - [x] Shared-secret token field, auto-generated; REQUIRED when host is not loopback (0.0.0.0 exposes the server to the LAN)
+  - [x] Warning banner when host is non-loopback; server refuses clients without a valid token in that mode
+  - [x] Validate input (IP/port format) with unit tests
 - Done when: changing host to `0.0.0.0` in the panel restarts the server on that address; connections without the token are rejected.
 
 ### Phase 5: Multiple project roots and routing [STATUS: TODO]
