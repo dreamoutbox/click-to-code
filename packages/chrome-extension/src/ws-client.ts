@@ -4,6 +4,7 @@ import {
   parseMessage,
   type RevealMessage,
   type SaveCommentsMessage,
+  type SearchElementMessage,
 } from "@click-to-code/protocol";
 import { ConnectionState } from "./connection-state.js";
 
@@ -202,7 +203,19 @@ export class VsCodeWsClient {
     return this.sendRequest(message);
   }
 
-  private sendRequest(message: RevealMessage | SaveCommentsMessage): Promise<SendRevealResult> {
+  /**
+   * Sends a SearchElementMessage fallback request to VS Code.
+   *
+   * @param message - Validated SearchElementMessage payload.
+   * @returns Promise resolving to success or structured error.
+   */
+  public sendSearchElement(message: SearchElementMessage): Promise<SendRevealResult> {
+    return this.sendRequest(message);
+  }
+
+  private sendRequest(
+    message: RevealMessage | SaveCommentsMessage | SearchElementMessage,
+  ): Promise<SendRevealResult> {
     if (!this.socket || this.socket.readyState !== WS_OPEN) {
       return Promise.resolve({
         ok: false,

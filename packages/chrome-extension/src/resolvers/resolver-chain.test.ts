@@ -48,6 +48,30 @@ describe("source resolvers", () => {
     });
   });
 
+  it("resolves React 19 _debugStack frames without needing a Vite plugin", () => {
+    const dom = new JSDOM(`<button id="btn">Increment</button>`);
+    const btn = dom.window.document.getElementById("btn")!;
+
+    (btn as unknown as Record<string, unknown>).__reactFiber$r19 = {
+      _debugStack: {
+        stack: [
+          "Error: react-stack-top-frame",
+          "    at jsxDEV (http://localhost:3000/node_modules/.vite/deps/react_jsx-dev-runtime.js:12:5)",
+          "    at CounterCard (http://localhost:3000/src/CounterCard.tsx?t=170000:17:7)",
+          "    at App (http://localhost:3000/src/App.tsx:9:7)",
+        ].join("\n"),
+      },
+    };
+
+    const resolver = new ReactFiberResolver();
+    expect(resolver.resolve(btn)).toEqual({
+      file: "src/CounterCard.tsx",
+      line: 17,
+      column: 7,
+      compiledUrl: "http://localhost:3000/src/CounterCard.tsx?t=170000",
+    });
+  });
+
   it("resolves Vue 3 __vueParentComponent.__file and Vue 2 __vue__.$options.__file", () => {
     const dom = new JSDOM(`
       <div id="vue3"><span id="v3-child">Hi</span></div>

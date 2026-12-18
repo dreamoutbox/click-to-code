@@ -1,6 +1,6 @@
-import type { SourceLocation } from "@click-to-code/protocol";
 import { BridgeEvent, PROBE_ATTRIBUTE } from "./bridge-event.js";
 import { createDefaultResolverChain, type ResolverChain } from "./resolvers/resolver-chain.js";
+import type { ResolvedSource } from "./resolvers/source-resolver.js";
 
 interface ResolveRequestDetail {
   requestId: string;
@@ -9,7 +9,7 @@ interface ResolveRequestDetail {
 
 interface ResolveResponseDetail {
   requestId: string;
-  location: SourceLocation | null;
+  location: ResolvedSource | null;
 }
 
 /**

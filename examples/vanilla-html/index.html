@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Click to Code - Vanilla HTML Example</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="top-nav">
+    <strong class="brand">Click to Code: Vanilla HTML</strong>
+    <nav class="nav-links">
+      <a href="./index.html">Home</a>
+      <a href="./about.html">About</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section id="hero-banner" class="card">
+      <h1>Zero-Plugin Vanilla HTML Example</h1>
+      <p>
+        This page uses plain HTML, CSS, and JS with no Vite plugin or data-source attributes.
+        Press Alt+Shift+C and click any element to jump to its tag in VS Code.
+      </p>
+    </section>
+
+    <section id="counter-card" class="card">
+      <h2>Vanilla Counter</h2>
+      <p class="counter-readout">
+        Current count: <strong id="count-value">0</strong>
+      </p>
+      <div class="actions">
+        <button id="inc-btn" class="btn btn-primary" type="button">
+          Increment
+        </button>
+        <button id="dec-btn" class="btn btn-secondary" type="button">
+          Decrement
+        </button>
+        <button id="reset-btn" class="btn btn-ghost" type="button">
+          Reset
+        </button>
+      </div>
+    </section>
+
+    <section id="feedback-card" class="card">
+      <h2>Quick Feedback</h2>
+      <form id="feedback-form" class="stack">
+        <label for="email-input">Email</label>
+        <input
+          id="email-input"
+          name="email"
+          type="email"
+          placeholder="dev@example.com"
+          required
+        />
+        <button id="submit-feedback-btn" class="btn btn-primary" type="submit">
+          Send Feedback
+        </button>
+      </form>
+      <p id="feedback-status" class="status-note"></p>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

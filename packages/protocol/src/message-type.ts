@@ -4,6 +4,7 @@
  */
 export enum MessageType {
   Reveal = "reveal",
+  SearchElement = "searchElement",
   SaveComments = "saveComments",
   Ack = "ack",
   Error = "error",

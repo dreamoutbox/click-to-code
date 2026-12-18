@@ -3,11 +3,14 @@ import { ActiveTool } from "./active-tool.js";
 import { BottomToolbar } from "./bottom-toolbar.js";
 import { BridgeEvent, PROBE_ATTRIBUTE } from "./bridge-event.js";
 import { CommentLayer } from "./comment-layer.js";
+import { captureElementFingerprint } from "./element-fingerprint.js";
 import { ExtensionMessageType } from "./extension-message-type.js";
 import type { CommentRect, PageComment } from "./page-comment.js";
 import { PickerOverlay, ToastTone } from "./picker-overlay.js";
 import { DataAttributeResolver } from "./resolvers/data-attribute-resolver.js";
+import type { ResolvedSource } from "./resolvers/source-resolver.js";
 import { collectLocationsInRect, type ViewportRect } from "./selection-matcher.js";
+import { mapLocationFromCache, mapLocationWithSourceMap } from "./source-map-resolver.js";
 
 const TOGGLE_DEBOUNCE_MS = 250;
 const MIN_DRAG_DISTANCE_PX = 4;
@@ -62,23 +65,39 @@ function formatLocationBadge(location: SourceLocation): string {
   return `${location.file}:${location.line}`;
 }
 
+function stripCompiledUrl(resolved: ResolvedSource): SourceLocation {
+  const clean: SourceLocation = {
+    file: resolved.file,
+    line: resolved.line,
+  };
+  if (resolved.column !== undefined) {
+    clean.column = resolved.column;
+  }
+  if (resolved.endLine !== undefined) {
+    clean.endLine = resolved.endLine;
+  }
+  if (resolved.endColumn !== undefined) {
+    clean.endColumn = resolved.endColumn;
+  }
+  return clean;
+}
+
 /**
- * Resolves the source location of a DOM element by querying the MAIN-world
- * page bridge synchronously, falling back to direct `data-source` inspection
- * if the MAIN-world script is unavailable.
+ * Resolves the raw source location (plus optional compiledUrl for React 19 `_debugStack`)
+ * by querying the MAIN-world page bridge synchronously.
  *
  * @param element - Hovered or clicked DOM element.
- * @returns Resolved SourceLocation or null.
+ * @returns ResolvedSource or null.
  */
-function resolveElementLocation(element: Element): SourceLocation | null {
+function resolveElementRaw(element: Element): ResolvedSource | null {
   probeCounter += 1;
   const requestId = `req-${probeCounter}`;
   const probeId = `probe-${probeCounter}`;
-  let resolved: SourceLocation | null = null;
+  let resolved: ResolvedSource | null = null;
   let receivedResponse = false;
 
   const onResponse = (event: Event): void => {
-    const detail = (event as CustomEvent<{ requestId?: string; location?: SourceLocation | null }>)
+    const detail = (event as CustomEvent<{ requestId?: string; location?: ResolvedSource | null }>)
       .detail;
     if (detail?.requestId === requestId) {
       receivedResponse = true;
@@ -106,6 +125,41 @@ function resolveElementLocation(element: Element): SourceLocation | null {
 }
 
 /**
+ * Resolves a DOM element synchronously using cached source maps when available
+ * (warming the source-map cache in the background for hover feedback).
+ *
+ * @param element - Hovered or dragged DOM element.
+ * @returns SourceLocation or null.
+ */
+function resolveElementLocation(element: Element): SourceLocation | null {
+  const raw = resolveElementRaw(element);
+  if (!raw) {
+    return null;
+  }
+  const clean = stripCompiledUrl(raw);
+  return raw.compiledUrl ? mapLocationFromCache(clean, raw.compiledUrl) : clean;
+}
+
+/**
+ * Resolves a DOM element asynchronously, ensuring any React 19 `_debugStack`
+ * inline source map is fetched and decoded before beaming to VS Code.
+ *
+ * @param element - Clicked DOM element.
+ * @returns Promise resolving to the mapped SourceLocation or null.
+ */
+async function resolveElementLocationAsync(element: Element): Promise<SourceLocation | null> {
+  const raw = resolveElementRaw(element);
+  if (!raw) {
+    return null;
+  }
+  const clean = stripCompiledUrl(raw);
+  if (raw.compiledUrl) {
+    return mapLocationWithSourceMap(clean, raw.compiledUrl);
+  }
+  return clean;
+}
+
+/**
  * Builds a compact overlay caption for the hovered element.
  *
  * @param element - Hovered DOM element.
@@ -115,7 +169,8 @@ function formatHoverLabel(element: Element): string {
   const tag = element.tagName.toLowerCase();
   const location = resolveElementLocation(element);
   if (!location) {
-    return `<${tag}> (no source info)`;
+    const idSuffix = element.id ? `#${element.id}` : "";
+    return `<${tag}${idSuffix}> (source search)`;
   }
   return `<${tag}> ${formatLocationBadge(location)}`;
 }
@@ -252,45 +307,66 @@ function handleInspectClick(event: MouseEvent): void {
   event.stopPropagation();
   event.stopImmediatePropagation();
 
-  const location = resolveElementLocation(target);
   setActiveTool(ActiveTool.None);
 
-  if (!location) {
-    const tag = target.tagName.toLowerCase();
-    overlay.showToast(
-      `Click to Code: no source info on <${tag}>. Ensure dev mode is active or add vite-plugin-source-attr.`,
-      ToastTone.Error,
-    );
-    return;
-  }
+  void resolveElementLocationAsync(target).then((location) => {
+    if (!location) {
+      const fingerprint = captureElementFingerprint(target, window.location.pathname);
+      chrome.runtime.sendMessage(
+        {
+          type: ExtensionMessageType.SearchElement,
+          element: fingerprint,
+          origin: window.location.origin,
+        },
+        (response: { ok?: boolean; file?: string; message?: string } | undefined) => {
+          if (chrome.runtime.lastError) {
+            overlay.showToast(
+              `Click to Code error: ${chrome.runtime.lastError.message}`,
+              ToastTone.Error,
+            );
+            return;
+          }
+          if (response?.ok) {
+            overlay.showToast(`Found <${fingerprint.tag}> in VS Code`, ToastTone.Success);
+          } else {
+            overlay.showToast(
+              `Click to Code: ${response?.message ?? `Could not find <${fingerprint.tag}> in project roots`}`,
+              ToastTone.Error,
+            );
+          }
+        },
+      );
+      return;
+    }
 
-  chrome.runtime.sendMessage(
-    {
-      type: ExtensionMessageType.ElementPicked,
-      location,
-      origin: window.location.origin,
-    },
-    (response: { ok?: boolean; file?: string; message?: string } | undefined) => {
-      if (chrome.runtime.lastError) {
-        overlay.showToast(
-          `Click to Code error: ${chrome.runtime.lastError.message}`,
-          ToastTone.Error,
-        );
-        return;
-      }
-      if (response?.ok) {
-        overlay.showToast(
-          `Opened ${formatLocationBadge(location)} in VS Code`,
-          ToastTone.Success,
-        );
-      } else {
-        overlay.showToast(
-          `Click to Code: ${response?.message ?? "Failed to reveal in VS Code"}`,
-          ToastTone.Error,
-        );
-      }
-    },
-  );
+    chrome.runtime.sendMessage(
+      {
+        type: ExtensionMessageType.ElementPicked,
+        location,
+        origin: window.location.origin,
+      },
+      (response: { ok?: boolean; file?: string; message?: string } | undefined) => {
+        if (chrome.runtime.lastError) {
+          overlay.showToast(
+            `Click to Code error: ${chrome.runtime.lastError.message}`,
+            ToastTone.Error,
+          );
+          return;
+        }
+        if (response?.ok) {
+          overlay.showToast(
+            `Opened ${formatLocationBadge(location)} in VS Code`,
+            ToastTone.Success,
+          );
+        } else {
+          overlay.showToast(
+            `Click to Code: ${response?.message ?? "Failed to reveal in VS Code"}`,
+            ToastTone.Error,
+          );
+        }
+      },
+    );
+  });
 }
 
 function handleCommentMouseDown(event: MouseEvent): void {

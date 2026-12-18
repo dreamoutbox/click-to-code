@@ -1,7 +1,6 @@
-import type { SourceLocation } from "@click-to-code/protocol";
 import { DataAttributeResolver } from "./data-attribute-resolver.js";
 import { ReactFiberResolver } from "./react-fiber-resolver.js";
-import type { SourceResolver } from "./source-resolver.js";
+import type { ResolvedSource, SourceResolver } from "./source-resolver.js";
 import { VueComponentResolver } from "./vue-component-resolver.js";
 
 /**
@@ -18,11 +17,11 @@ export class ResolverChain {
    * Attempts each configured resolver in order for the target DOM element.
    *
    * @param element - Hovered or clicked DOM element.
-   * @returns First resolved SourceLocation, or null if none matched.
+   * @returns First resolved source location (with optional compiledUrl), or null.
    * @example
    * createDefaultResolverChain().resolve(buttonEl);
    */
-  public resolve(element: Element): SourceLocation | null {
+  public resolve(element: Element): ResolvedSource | null {
     for (const resolver of this.resolvers) {
       const match = resolver.resolve(element);
       if (match !== null) {

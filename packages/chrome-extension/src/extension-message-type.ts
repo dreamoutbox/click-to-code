@@ -10,6 +10,7 @@ export enum ExtensionMessageType {
   OpenCommentMode = "openCommentMode",
   SetPickerActive = "setPickerActive",
   ElementPicked = "elementPicked",
+  SearchElement = "searchElement",
   SaveComments = "saveComments",
   StateChanged = "stateChanged",
   ShowToast = "showToast",

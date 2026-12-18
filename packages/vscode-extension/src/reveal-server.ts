@@ -6,6 +6,7 @@ import {
   type ProtocolMessage,
   type RevealMessage,
   type SaveCommentsMessage,
+  type SearchElementMessage,
 } from "@click-to-code/protocol";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { isLoopbackHost, tokensMatch } from "./network-config.js";
@@ -38,6 +39,7 @@ export interface ServerSnapshot {
  */
 export interface RevealServerOptions {
   onReveal: (message: RevealMessage) => Promise<RevealHandlerResult>;
+  onSearchElement?: (message: SearchElementMessage) => Promise<RevealHandlerResult>;
   onSaveComments?: (message: SaveCommentsMessage) => Promise<RevealHandlerResult>;
   onStateChange?: (snapshot: ServerSnapshot) => void;
 }
@@ -251,6 +253,19 @@ export class RevealServer {
     const message = parsed.message;
     if (message.type === MessageType.Ping) {
       this.send(socket, { type: MessageType.Pong });
+      return;
+    }
+
+    if (message.type === MessageType.SearchElement) {
+      if (!this.options.onSearchElement) {
+        this.send(socket, {
+          type: MessageType.Error,
+          code: ErrorCode.InternalError,
+          message: "Server does not handle element search fallback",
+        });
+        return;
+      }
+      await this.dispatchHandler(socket, () => this.options.onSearchElement!(message));
       return;
     }
 

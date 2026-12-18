@@ -1,11 +1,13 @@
 import { AckMessage } from "./ack-message.js";
 import type { CommentEntry } from "./comment-entry.js";
+import type { ElementFingerprint } from "./element-fingerprint.js";
 import { ErrorCode } from "./error-code.js";
 import { ErrorMessage } from "./error-message.js";
 import { PingMessage, PongMessage } from "./heartbeat-message.js";
 import { MessageType } from "./message-type.js";
 import { RevealMessage } from "./reveal-message.js";
 import type { SaveCommentsMessage } from "./save-comments-message.js";
+import type { SearchElementMessage } from "./search-element-message.js";
 import { isPositiveInteger, type SourceLocation } from "./source-location.js";
 
 /**
@@ -13,6 +15,7 @@ import { isPositiveInteger, type SourceLocation } from "./source-location.js";
  */
 export type ProtocolMessage =
   | RevealMessage
+  | SearchElementMessage
   | SaveCommentsMessage
   | AckMessage
   | ErrorMessage
@@ -224,6 +227,79 @@ function parseSaveCommentsMessage(record: Record<string, unknown>): ParseMessage
 }
 
 /**
+ * Validates a raw object with `type === MessageType.SearchElement`.
+ *
+ * @param record - Untrusted object parsed from JSON.
+ * @returns ParseMessageResult with a typed SearchElementMessage or validation error.
+ */
+function parseSearchElementMessage(record: Record<string, unknown>): ParseMessageResult {
+  const rawElement = record.element;
+  if (rawElement === null || typeof rawElement !== "object" || Array.isArray(rawElement)) {
+    return { ok: false, error: 'Field "element" must be an object' };
+  }
+
+  const elRecord = rawElement as Record<string, unknown>;
+  if (typeof elRecord.tag !== "string" || elRecord.tag.trim().length === 0) {
+    return { ok: false, error: 'Element "tag" must be a non-empty string' };
+  }
+
+  const element: ElementFingerprint = {
+    tag: elRecord.tag.trim().toLowerCase(),
+  };
+
+  if (typeof elRecord.id === "string" && elRecord.id.trim().length > 0) {
+    element.id = elRecord.id.trim();
+  }
+  if (Array.isArray(elRecord.classes)) {
+    const classes = elRecord.classes
+      .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      .map((item) => item.trim());
+    if (classes.length > 0) {
+      element.classes = classes;
+    }
+  }
+  if (typeof elRecord.text === "string" && elRecord.text.trim().length > 0) {
+    element.text = elRecord.text.trim();
+  }
+  if (typeof elRecord.pagePath === "string" && elRecord.pagePath.trim().length > 0) {
+    element.pagePath = elRecord.pagePath.trim();
+  }
+  if (
+    elRecord.attributes !== undefined &&
+    elRecord.attributes !== null &&
+    typeof elRecord.attributes === "object" &&
+    !Array.isArray(elRecord.attributes)
+  ) {
+    const attrs: Record<string, string> = {};
+    for (const [key, value] of Object.entries(elRecord.attributes as Record<string, unknown>)) {
+      if (typeof value === "string" && value.trim().length > 0) {
+        attrs[key] = value.trim();
+      }
+    }
+    if (Object.keys(attrs).length > 0) {
+      element.attributes = attrs;
+    }
+  }
+
+  if (
+    record.origin !== undefined &&
+    (typeof record.origin !== "string" || record.origin.trim().length === 0)
+  ) {
+    return { ok: false, error: 'Field "origin" must be a non-empty string when present' };
+  }
+
+  const message: SearchElementMessage = {
+    type: MessageType.SearchElement,
+    element,
+  };
+  if (typeof record.origin === "string") {
+    message.origin = record.origin.trim();
+  }
+
+  return { ok: true, message };
+}
+
+/**
  * Validates a raw object with `type === MessageType.Ack`.
  *
  * @param record - Untrusted object parsed from JSON.
@@ -291,6 +367,8 @@ export function parseMessage(raw: unknown): ParseMessageResult {
   switch (record.type) {
     case MessageType.Reveal:
       return parseRevealMessage(record);
+    case MessageType.SearchElement:
+      return parseSearchElementMessage(record);
     case MessageType.SaveComments:
       return parseSaveCommentsMessage(record);
     case MessageType.Ack:

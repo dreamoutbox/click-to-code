@@ -132,10 +132,11 @@ The plugin sets `apply: "serve"` and `enforce: "pre"`, so it runs before framewo
 
 | Source | Support | Notes |
 | --- | --- | --- |
-| `data-source` attribute | Exact file, line, column | Automatically injected in dev mode by `vite-plugin-source-attr` for `.tsx`, `.jsx`, `.vue`, and `.html`. |
-| React <= 18 (dev build) | File, line, column | Reads `_debugSource` from React fibers via the MAIN-world bridge. |
-| React 19 (dev build) | Exact via Vite plugin | React 19 removed `_debugSource`; use `vite-plugin-source-attr`. |
-| Vue 2 / Vue 3 (dev build) | File (exact line with Vite plugin) | Reads `__file` from `__vueParentComponent` / `__vue__`. |
+| `data-source` attribute (`vite-plugin-source-attr`) | Exact file, start & end line/col | Optional Vite dev plugin for `.tsx`, `.jsx`, `.vue`, and `.html` (gives full opening-to-closing multiline highlights). |
+| React <= 18 (dev build, zero plugin) | File, line, column | Reads `_debugSource` from React fibers via the MAIN-world bridge. |
+| React 19 (dev build, zero plugin) | File, line, column | Reads `_debugStack` from React 19 fibers (add `vite-plugin-source-attr` if you also want full multiline end-line highlighting). |
+| Vue 2 / Vue 3 (dev build, zero plugin) | File (exact range with Vite plugin) | Reads `__file` from `__vueParentComponent` / `__vue__`. |
+| Vanilla HTML / any uninstrumented app (zero plugin) | Best-effort element range | Falls back to matching clicked tag, `id`, classes, attributes, text, and `pagePath` against project root source files (see `examples/vanilla-html`). |
 | Production sites | Not supported | Minified production builds strip source metadata. |
 
 ### Known Limitations

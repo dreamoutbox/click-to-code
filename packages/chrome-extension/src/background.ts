@@ -2,6 +2,7 @@ import {
   ErrorCode,
   MessageType,
   type CommentEntry,
+  type ElementFingerprint,
   type SourceLocation,
 } from "@click-to-code/protocol";
 import { ConnectionState } from "./connection-state.js";
@@ -246,6 +247,31 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse(result);
         },
       );
+      return true;
+    }
+    case ExtensionMessageType.SearchElement: {
+      const element = message.element as ElementFingerprint | undefined;
+      const origin = typeof message.origin === "string" ? message.origin : undefined;
+      if (!element || !element.tag) {
+        sendResponse({
+          ok: false,
+          code: ErrorCode.InvalidMessage,
+          message: "Missing element fingerprint for search",
+        });
+        return false;
+      }
+
+      void ensureConnectedAndWait()
+        .then(() =>
+          wsClient.sendSearchElement({
+            type: MessageType.SearchElement,
+            element,
+            origin,
+          }),
+        )
+        .then((result) => {
+          sendResponse(result);
+        });
       return true;
     }
     case ExtensionMessageType.SaveComments: {

@@ -3,8 +3,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative } from "node:path";
 import {
   ErrorCode,
+  MessageType,
   type RevealMessage,
   type SaveCommentsMessage,
+  type SearchElementMessage,
 } from "@click-to-code/protocol";
 import * as vscode from "vscode";
 import { CodeHighlighter } from "./code-highlighter.js";
@@ -15,6 +17,7 @@ import {
 } from "./command-catalog.js";
 import { formatSavedComments } from "./comment-formatter.js";
 import { ControlPanelViewProvider } from "./control-panel-view.js";
+import { findElementInRoots } from "./element-source-finder.js";
 import { generateAuthToken, validateServerConfig } from "./network-config.js";
 import {
   buildEffectiveRoots,
@@ -267,6 +270,46 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       for (const listener of stateListeners) {
         listener();
       }
+    },
+    onSearchElement: async (message: SearchElementMessage): Promise<RevealHandlerResult> => {
+      const settings = readSettings();
+      const effectiveRoots = buildEffectiveRoots(settings.roots, getWorkspaceFolders());
+      const search = findElementInRoots(message.element, message.origin, effectiveRoots);
+
+      if (!search.ok) {
+        void vscode.window.showWarningMessage(`Click to Code: ${search.message}`);
+        return { ok: false, code: search.code, message: search.message };
+      }
+
+      const syntheticReveal: RevealMessage = {
+        type: MessageType.Reveal,
+        file: search.filePath,
+        line: search.location.line,
+        column: search.location.column,
+        endLine: search.location.endLine,
+        endColumn: search.location.endColumn,
+        origin: message.origin,
+      };
+
+      await highlighter.revealAndHighlight(
+        search.filePath,
+        syntheticReveal,
+        settings.highlightDurationMs,
+      );
+
+      const chatCommand = settings.aiChatCommand.trim();
+      if (settings.autoAddToChat && chatCommand.length > 0) {
+        try {
+          await vscode.commands.executeCommand(chatCommand);
+        } catch (err: unknown) {
+          const reason = err instanceof Error ? err.message : String(err);
+          void vscode.window.showWarningMessage(
+            `Click to Code: failed to run AI chat command "${chatCommand}": ${reason}`,
+          );
+        }
+      }
+
+      return { ok: true, file: search.filePath };
     },
     onSaveComments: async (message: SaveCommentsMessage): Promise<RevealHandlerResult> => {
       const settings = readSettings();

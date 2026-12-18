@@ -166,4 +166,26 @@ describe("parseMessage", () => {
       }).ok,
     ).toBe(false);
   });
+
+  it("parses valid searchElement messages and rejects missing tag", () => {
+    const valid = parseMessage({
+      type: MessageType.SearchElement,
+      origin: "http://localhost:3003",
+      element: {
+        tag: "BUTTON",
+        id: "inc-btn",
+        classes: ["btn", "btn-primary"],
+        text: "Increment",
+        attributes: { "data-testid": "increment" },
+        pagePath: "/",
+      },
+    });
+    expect(valid.ok).toBe(true);
+    if (valid.ok && valid.message.type === MessageType.SearchElement) {
+      expect(valid.message.element.tag).toBe("button");
+      expect(valid.message.element.id).toBe("inc-btn");
+    }
+
+    expect(parseMessage({ type: MessageType.SearchElement, element: {} }).ok).toBe(false);
+  });
 });

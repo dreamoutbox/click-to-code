@@ -1,6 +1,6 @@
 import type { RevealMessage } from "@click-to-code/protocol";
 import * as vscode from "vscode";
-import { computeHighlightBounds } from "./highlight-bounds.js";
+import { computeHighlightBounds, expandSingleLineTagBounds } from "./highlight-bounds.js";
 
 /**
  * Opens source documents, selects the target range, and applies a temporary
@@ -43,9 +43,13 @@ export class CodeHighlighter implements vscode.Disposable {
       preserveFocus: false,
     });
 
-    const bounds = computeHighlightBounds(message, document.lineCount, (index) => {
+    const initialBounds = computeHighlightBounds(message, document.lineCount, (index) => {
       return document.lineAt(index).text.length;
     });
+    const bounds =
+      message.endLine === undefined
+        ? expandSingleLineTagBounds(document.getText(), initialBounds)
+        : initialBounds;
 
     const startPos = new vscode.Position(bounds.startLine, bounds.startChar);
     const endPos = new vscode.Position(bounds.endLine, bounds.endChar);
