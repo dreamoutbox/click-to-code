@@ -12,6 +12,7 @@
     "vue": "^3.5.13"
   },
   "devDependencies": {
+    "@click-to-code/vite-plugin-source-attr": "workspace:*",
     "@vitejs/plugin-vue": "^5.2.1",
     "vite": "^6.2.1"
   }

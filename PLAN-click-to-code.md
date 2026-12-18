@@ -92,11 +92,11 @@ Page (dev build) --data-attr / framework debug info--> Chrome content script
   - [x] Unit tests with jsdom fixtures; example apps under `examples/` (React+Vite, Vue+Vite)
 - Done when: clicking elements in both example apps jumps to the correct component file/line.
 
-### Phase 8: Build plugin for source attributes [STATUS: TODO]
+### Phase 8: Build plugin for source attributes [STATUS: DONE]
 - Goal: Reliable mapping where framework debug info is missing (e.g. React 19, plain HTML).
 - Tasks:
-  - [ ] Vite plugin `packages/vite-plugin-source-attr` adding `data-source` to JSX/template elements in dev only
-  - [ ] Tests on transform output; wire into example apps
+  - [x] Vite plugin `packages/vite-plugin-source-attr` adding `data-source` to JSX/template elements in dev only
+  - [x] Tests on transform output; wire into example apps
 - Done when: React 19 example resolves to exact line/column; plugin is a no-op in production builds.
 
 ### Phase 9: Polish and packaging [STATUS: TODO]
