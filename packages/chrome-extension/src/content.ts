@@ -1,32 +1,55 @@
-import { parseSourceLocation, type SourceLocation } from "@click-to-code/protocol";
+import type { SourceLocation } from "@click-to-code/protocol";
+import { BridgeEvent, PROBE_ATTRIBUTE } from "./bridge-event.js";
 import { ExtensionMessageType } from "./extension-message-type.js";
 import { PickerOverlay, ToastTone } from "./picker-overlay.js";
-
-const SOURCE_ATTR_NAME = "data-source";
+import { DataAttributeResolver } from "./resolvers/data-attribute-resolver.js";
 
 let pickerActive = false;
+let probeCounter = 0;
 const overlay = new PickerOverlay();
+const fallbackDataAttrResolver = new DataAttributeResolver();
 
 /**
- * Walks up the DOM tree from `startElement` looking for a `data-source`
- * attribute formatted as `file:line` or `file:line:col`.
+ * Resolves the source location of a DOM element by querying the MAIN-world
+ * page bridge synchronously, falling back to direct `data-source` inspection
+ * if the MAIN-world script is unavailable.
  *
- * @param startElement - Clicked or hovered DOM element.
- * @returns Parsed SourceLocation if found, otherwise null.
+ * @param element - Hovered or clicked DOM element.
+ * @returns Resolved SourceLocation or null.
  */
-function findDataSourceAttribute(startElement: Element | null): SourceLocation | null {
-  let current: Element | null = startElement;
-  while (current !== null) {
-    const raw = current.getAttribute(SOURCE_ATTR_NAME);
-    if (raw) {
-      const parsed = parseSourceLocation(raw);
-      if (parsed !== null) {
-        return parsed;
-      }
+function resolveElementLocation(element: Element): SourceLocation | null {
+  probeCounter += 1;
+  const requestId = `req-${probeCounter}`;
+  const probeId = `probe-${probeCounter}`;
+  let resolved: SourceLocation | null = null;
+  let receivedResponse = false;
+
+  const onResponse = (event: Event): void => {
+    const detail = (event as CustomEvent<{ requestId?: string; location?: SourceLocation | null }>)
+      .detail;
+    if (detail?.requestId === requestId) {
+      receivedResponse = true;
+      resolved = detail.location ?? null;
     }
-    current = current.parentElement;
+  };
+
+  element.setAttribute(PROBE_ATTRIBUTE, probeId);
+  window.addEventListener(BridgeEvent.ResolveResponse, onResponse);
+  try {
+    window.dispatchEvent(
+      new CustomEvent(BridgeEvent.ResolveRequest, {
+        detail: { requestId, probeId },
+      }),
+    );
+  } finally {
+    window.removeEventListener(BridgeEvent.ResolveResponse, onResponse);
+    element.removeAttribute(PROBE_ATTRIBUTE);
   }
-  return null;
+
+  if (receivedResponse) {
+    return resolved;
+  }
+  return fallbackDataAttrResolver.resolve(element);
 }
 
 /**
@@ -37,7 +60,7 @@ function findDataSourceAttribute(startElement: Element | null): SourceLocation |
  */
 function formatHoverLabel(element: Element): string {
   const tag = element.tagName.toLowerCase();
-  const location = findDataSourceAttribute(element);
+  const location = resolveElementLocation(element);
   if (!location) {
     return `<${tag}> (no source info)`;
   }
@@ -82,7 +105,7 @@ function handleClick(event: MouseEvent): void {
   event.stopPropagation();
   event.stopImmediatePropagation();
 
-  const location = findDataSourceAttribute(target);
+  const location = resolveElementLocation(target);
   setPickerActive(false);
 
   if (!location) {

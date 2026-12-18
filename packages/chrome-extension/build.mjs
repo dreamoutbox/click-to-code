@@ -50,6 +50,23 @@ async function runBuild() {
       },
     },
   });
+
+  await build({
+    configFile: false,
+    root: rootDir,
+    publicDir: false,
+    build: {
+      outDir: "dist",
+      emptyOutDir: false,
+      watch: watchOption,
+      lib: {
+        entry: resolve(rootDir, "src/page-bridge.ts"),
+        name: "ClickToCodePageBridge",
+        formats: ["iife"],
+        fileName: () => "page-bridge.js",
+      },
+    },
+  });
 }
 
 await runBuild();

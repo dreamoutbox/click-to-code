@@ -7,7 +7,9 @@
     "@click-to-code/protocol": "workspace:*"
   },
   "devDependencies": {
-    "@types/chrome": "^0.0.310"
+    "@types/chrome": "^0.0.310",
+    "@types/jsdom": "^21.1.7",
+    "jsdom": "^26.0.0"
   },
   "scripts": {
     "build": "node build.mjs",

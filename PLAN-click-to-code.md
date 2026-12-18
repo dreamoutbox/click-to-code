@@ -83,13 +83,13 @@ Page (dev build) --data-attr / framework debug info--> Chrome content script
   - [x] Popup/badge showing connection state; settings for server address (non-localhost) and token; include page origin in every message
 - Done when: clicking an element with a hardcoded `data-source` attribute on a test page highlights the right code in VS Code.
 
-### Phase 7: Source resolution - data attribute and React/Vue [STATUS: TODO]
+### Phase 7: Source resolution - data attribute and React/Vue [STATUS: DONE]
 - Goal: Map real dev-mode elements to source locations.
 - Tasks:
-  - [ ] Resolver chain interface; implement `data-source` attribute resolver (walks up ancestors)
-  - [ ] React fiber resolver (dev builds), Vue `__file` resolver
-  - [ ] Run resolvers in page main world (injected script) since content scripts are isolated
-  - [ ] Unit tests with jsdom fixtures; example apps under `examples/` (React+Vite, Vue+Vite)
+  - [x] Resolver chain interface; implement `data-source` attribute resolver (walks up ancestors)
+  - [x] React fiber resolver (dev builds), Vue `__file` resolver
+  - [x] Run resolvers in page main world (injected script) since content scripts are isolated
+  - [x] Unit tests with jsdom fixtures; example apps under `examples/` (React+Vite, Vue+Vite)
 - Done when: clicking elements in both example apps jumps to the correct component file/line.
 
 ### Phase 8: Build plugin for source attributes [STATUS: TODO]
