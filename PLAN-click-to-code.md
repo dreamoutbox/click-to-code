@@ -99,13 +99,13 @@ Page (dev build) --data-attr / framework debug info--> Chrome content script
   - [x] Tests on transform output; wire into example apps
 - Done when: React 19 example resolves to exact line/column; plugin is a no-op in production builds.
 
-### Phase 9: Polish and packaging [STATUS: TODO]
+### Phase 9: Polish and packaging [STATUS: DONE]
 - Goal: Installable, documented, safe.
 - Tasks:
-  - [ ] Error UX: not connected, unresolved element, file not found
-  - [ ] Settings: port, enabled hosts (default `localhost`), highlight duration
-  - [ ] Package `.vsix` (`vsce`) and Chrome zip; `scripts/package.sh`
-  - [ ] README with setup, supported frameworks, limitations
+  - [x] Error UX: not connected, unresolved element, file not found
+  - [x] Settings: port, enabled hosts (default `localhost`), highlight duration
+  - [x] Package `.vsix` (`vsce`) and Chrome zip; `scripts/package.sh`
+  - [x] README with setup, supported frameworks, limitations
 - Done when: fresh install of both packages works end-to-end following the README.
 
 ## Unknowns, risks, assumptions

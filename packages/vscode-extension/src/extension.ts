@@ -142,6 +142,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const route = routeRevealRequest(message.file, message.origin, effectiveRoots);
 
       if (route.outcome === RouteOutcome.Error) {
+        void vscode.window.showWarningMessage(`Click to Code: ${route.message}`);
         return { ok: false, code: route.code, message: route.message };
       }
 
@@ -206,17 +207,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         host: settings.host,
         port: settings.port,
         token: settings.token,
+        highlightDurationMs: settings.highlightDurationMs,
         roots: settings.roots,
         snapshot: server.getSnapshot(),
       };
     },
-    onApplyServer: async (host, port, token) => {
+    onApplyServer: async (host, port, token, highlightDurationMs) => {
       const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
       suppressConfigRestart = true;
       try {
         await config.update("host", host, vscode.ConfigurationTarget.Global);
         await config.update("port", port, vscode.ConfigurationTarget.Global);
         await config.update("token", token, vscode.ConfigurationTarget.Global);
+        await config.update(
+          "highlightDurationMs",
+          highlightDurationMs,
+          vscode.ConfigurationTarget.Global,
+        );
       } finally {
         suppressConfigRestart = false;
       }

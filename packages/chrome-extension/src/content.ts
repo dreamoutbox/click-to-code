@@ -109,8 +109,9 @@ function handleClick(event: MouseEvent): void {
   setPickerActive(false);
 
   if (!location) {
+    const tag = target.tagName.toLowerCase();
     overlay.showToast(
-      "Click to Code: no source location found on this element",
+      `Click to Code: no source info on <${tag}>. Ensure dev mode is active or add vite-plugin-source-attr.`,
       ToastTone.Error,
     );
     return;

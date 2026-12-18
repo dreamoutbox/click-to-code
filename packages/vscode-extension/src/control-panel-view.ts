@@ -12,6 +12,7 @@ export interface ControlPanelState {
   host: string;
   port: number;
   token: string;
+  highlightDurationMs: number;
   roots: ProjectRoot[];
   snapshot: ServerSnapshot;
   validationError?: string;
@@ -22,7 +23,12 @@ export interface ControlPanelState {
  */
 export interface ControlPanelHandlers {
   getState: () => ControlPanelState;
-  onApplyServer: (host: string, port: number, token: string) => Promise<void>;
+  onApplyServer: (
+    host: string,
+    port: number,
+    token: string,
+    highlightDurationMs: number,
+  ) => Promise<void>;
   onStartServer: () => Promise<void>;
   onStopServer: () => Promise<void>;
   onRegenerateToken: () => Promise<string>;
@@ -37,6 +43,7 @@ interface IncomingPanelMessage {
   host?: string;
   port?: number;
   token?: string;
+  highlightDurationMs?: number;
   id?: string;
   name?: string;
   originPattern?: string;
@@ -110,14 +117,20 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
         const host = String(message.host ?? "").trim();
         const port = Number(message.port);
         const token = String(message.token ?? "").trim();
+        const duration = Number(message.highlightDurationMs);
         const check = validateServerConfig(host, port, token);
         if (!check.ok) {
           this.validationError = check.error;
           this.postState();
           return;
         }
+        if (!Number.isInteger(duration) || duration < 200 || duration > 30000) {
+          this.validationError = "Highlight duration must be between 200 and 30000 ms";
+          this.postState();
+          return;
+        }
         this.validationError = undefined;
-        await this.handlers.onApplyServer(host, port, token);
+        await this.handlers.onApplyServer(host, port, token, duration);
         this.postState();
         break;
       }
@@ -356,6 +369,9 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
     <label for="portInput">Port</label>
     <input id="portInput" type="number" min="1" max="65535" />
 
+    <label for="durationInput">Highlight Duration (ms)</label>
+    <input id="durationInput" type="number" min="200" max="30000" step="100" />
+
     <label for="tokenInput">Shared Token</label>
     <input id="tokenInput" type="text" placeholder="Required for non-loopback hosts" />
     <div class="hint">Required when host is not loopback (e.g. 0.0.0.0).</div>
@@ -395,6 +411,7 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
     const errorBanner = document.getElementById("errorBanner");
     const hostInput = document.getElementById("hostInput");
     const portInput = document.getElementById("portInput");
+    const durationInput = document.getElementById("durationInput");
     const tokenInput = document.getElementById("tokenInput");
     const rootsList = document.getElementById("rootsList");
 
@@ -415,6 +432,7 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
         type: MSG.ApplyServer,
         host: hostInput.value,
         port: Number(portInput.value),
+        highlightDurationMs: Number(durationInput.value),
         token: tokenInput.value,
       });
     });
@@ -534,6 +552,9 @@ export class ControlPanelViewProvider implements vscode.WebviewViewProvider {
       }
       if (document.activeElement !== portInput) {
         portInput.value = String(state.port);
+      }
+      if (document.activeElement !== durationInput) {
+        durationInput.value = String(state.highlightDurationMs);
       }
       if (document.activeElement !== tokenInput) {
         tokenInput.value = state.token;

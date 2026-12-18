@@ -112,7 +112,16 @@ async function togglePickerInActiveTab(): Promise<{ ok: boolean; active?: boolea
   if (!isHostAllowed(parsedUrl.hostname, settings.enabledHosts)) {
     return {
       ok: false,
-      error: `Host "${parsedUrl.hostname}" is not in enabled hosts`,
+      error: `Host "${parsedUrl.hostname}" is not in enabled hosts. Add it below and save.`,
+    };
+  }
+
+  const snapshot = wsClient.getSnapshot();
+  if (snapshot.state !== ConnectionState.Connected) {
+    wsClient.keepAlive();
+    return {
+      ok: false,
+      error: `Not connected to VS Code (${settings.host}:${settings.port}). Check VS Code panel & token.`,
     };
   }
 
