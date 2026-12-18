@@ -2,7 +2,7 @@
   "name": "click-to-code",
   "displayName": "Click to Code",
   "description": "Receive element click locations from Chrome and highlight the matching source code in VS Code.",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "publisher": "click-to-code",
   "license": "MIT",
   "private": true,
